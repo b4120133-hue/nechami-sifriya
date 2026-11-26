@@ -227,10 +227,10 @@ function thumb(i){
 function render(){
   renderChips();
   const q=norm($('#q').value);
-  let list=items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)));
+  let list=q?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)));
   if(q)list=list.filter(i=>norm(i.name).includes(q)).sort((a,b)=>(norm(b.name)===q)-(norm(a.name)===q)||(norm(b.name).startsWith(q))-(norm(a.name).startsWith(q)));
   else list.sort((a,b)=>(b.created||0)-(a.created||0));
-  if(!list.length){$('#grid').innerHTML=`<div class="empty">${q?'לא מצאתי משהו בשם הזה. נסי מילה אחרת':'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
+  if(!list.length){$('#grid').innerHTML=`<div class="empty">${q?(items.length?'לא מצאתי משהו בשם הזה. יש בספרייה '+items.length+' פריטים, נסי מילה אחרת':'הספרייה עדיין ריקה במכשיר הזה'):'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
   $('#grid').innerHTML=list.map(i=>`<button class="item" data-id="${esc(i.id)}">${thumb(i)}<span class="meta"><b>${esc(i.name)}</b><small>${esc(where(i))} · ${icon[kindOf(i.contentType)]}</small></span></button>`).join('');
   $('#grid').querySelectorAll('.item').forEach(b=>b.onclick=()=>openItem(b.dataset.id));
 }
@@ -281,7 +281,7 @@ function setFile(f){
   const prev=k==='image'?`<img src="${u}" alt="">`:k==='video'?`<video muted playsinline src="${u}"></video>`:icon[k];
   $('#pend').innerHTML=`<div class="pending"><div class="thumb">${prev}</div><div><b>${esc(f.name)}</b><br><small>${(f.size/1048576).toFixed(1)}MB</small><br><button class="chip" id="chg" style="margin-top:6px">להחליף</button></div></div>`;
   $('#chg').onclick=()=>{pending=null;$('#pend').innerHTML='';$('#step1').hidden=false;$('#file').value=''};
-  $('#name').value='';$('#name').focus();
+  $('#name').focus();
   const auto=k==='video'?'סרטונים':k==='image'?'תמונות':'';if(auto&&fOf(auto)&&cur==='הכל'){$('#folder').value=auto;fillSub($('#sub'),auto,'')}
 }
 $('#file').onchange=e=>setFile(e.target.files[0]);
@@ -295,7 +295,7 @@ $('#save').onclick=async()=>{
   $('#save').disabled=true;$('#save').textContent='שומר…';
   const row={id:uid(),name,folder,sub,created:Date.now()};
   if(pending)Object.assign(row,{blob:pending,contentType:pending.type||'application/octet-stream',fileName:pending.name,size:pending.size});else row.text=text;
-  try{await putItem(row);items.push(row);show('#addSheet',false);toast('נשמר בשם „'+name+'” ✓');render()}
+  try{await putItem(row);items.push(row);show('#addSheet',false);cur='הכל';curSub='';$('#q').value='';document.querySelector('nav [data-v=vLib]').click();toast('נשמר בשם „'+name+'” ✓');render()}
   catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#addErr').textContent=e&&e.name==='QuotaExceededError'?'אין מספיק מקום בטלפון. צריך למחוק משהו.':'השמירה נכשלה, נסי שוב.'}
 };
 $('#fSave').onclick=async()=>{
