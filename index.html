@@ -47,6 +47,8 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,255,255,.18),transparent 6
 .btn.danger{background:var(--paper);color:var(--bad);border-color:#e3b0a8;box-shadow:none;font-size:16px}
 .chips{display:flex;gap:8px;overflow-x:auto;padding:12px 0 2px;scrollbar-width:none}
 .chip{flex:none;border:1.5px solid var(--goldline);background:#fff;color:var(--p6);border-radius:999px;padding:9px 16px;font:700 15px var(--fb);cursor:pointer;min-height:42px}
+.chips.sub{padding-top:8px}.chips.sub:empty{display:none}.chips.sub .chip{font-size:14px;min-height:38px;padding:7px 14px;background:#fbf5e8}
+.fgroup{border:1px solid var(--goldline);border-radius:14px;padding:10px 12px;margin-top:10px;background:#fff}.fgroup>button{width:100%;text-align:start;background:none;border:0;font:900 18px var(--fh);color:var(--p6);padding:6px 0;cursor:pointer;min-height:40px}.fsubs{display:flex;flex-wrap:wrap;gap:6px}
 .chip.on{background:linear-gradient(180deg,var(--p5),var(--p7));color:var(--gold-l);border-color:var(--gold)}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 @media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -99,6 +101,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
       <h2>מה להביא?</h2>
       <input id="q" class="search" type="search" placeholder="כתבי שם… למשל: עוגת שמרים" autocomplete="off" enterkeyhint="search" aria-label="חיפוש לפי שם">
       <div class="chips" id="chips"></div>
+      <div class="chips sub" id="subchips"></div>
       <p id="status" class="note" role="status">טוען את הספרייה…</p>
     </div>
     <div class="grid" id="grid" aria-live="polite"></div>
@@ -108,7 +111,12 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
     <div class="card">
       <h2>התיקיות שלי</h2>
       <div id="flist"></div>
-      <label for="fName">תיקייה חדשה</label>
+    </div>
+    <div class="card">
+      <h2>לפתוח תיקייה חדשה</h2>
+      <label for="fParent">איפה?</label>
+      <select id="fParent"></select>
+      <label for="fName">שם התיקייה</label>
       <input id="fName" placeholder="למשל: עוגות">
       <button class="btn" id="fSave">לפתוח תיקייה</button>
     </div>
@@ -134,6 +142,8 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
     <input id="name" placeholder="למשל: חלה מתוקה" autocomplete="off">
     <label for="folder">לאיזו תיקייה?</label>
     <select id="folder"></select>
+    <label for="sub">ובתוכה?</label>
+    <select id="sub"></select>
     <p id="addErr" class="err" role="alert"></p>
     <button class="btn gold" id="save">לשמור</button>
   </div>
@@ -148,6 +158,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
     <details><summary>לשנות שם או תיקייה</summary>
       <label for="eName">שם</label><input id="eName">
       <label for="eFolder">תיקייה</label><select id="eFolder"></select>
+      <label for="eSub">ובתוכה</label><select id="eSub"></select>
       <button class="btn sec" id="eSave">לשמור שינוי</button>
       <button class="btn danger" id="del">למחוק</button>
     </details>
@@ -159,8 +170,14 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
 {
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const DEF=['סרטונים','מתכונים'];
-let idb=null,items=[],folders=DEF.slice(),cur='הכל',pending=null,open=null;
+const DEF=[
+ {name:'מתכונים',subs:['עוגות ומאפים','תבשילים ומנות עיקריות','סלטים','קינוחים','שבת וחג']},
+ {name:'סרטונים',subs:['סרטוני חיזוק','סרטוני פרסום','סרטוני נחמית']},
+ {name:'תמונות',subs:['תמונות משפחה','תמונות עסק','תמונות מודעות']},
+ {name:'פרסומים',subs:['השבת אבידה','שידוכים','יד שנייה','תמונות פרסום']}];
+let idb=null,items=[],folders=JSON.parse(JSON.stringify(DEF)),cur='הכל',curSub='',pending=null,open=null;
+const fOf=n=>folders.find(f=>f.name===n);
+const subsOf=n=>(fOf(n)||{subs:[]}).subs;
 const urls=new Map();
 const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2200)};
 const kindOf=ct=>!ct?'text':ct.startsWith('image/')?'image':ct.startsWith('video/')?'video':ct==='application/pdf'?'pdf':'file';
@@ -175,8 +192,8 @@ const tx=(st,mode,fn)=>new Promise((res,rej)=>{const t=idb.transaction(st,mode);
 const putItem=i=>tx('items','readwrite',s=>s.put(i));
 const delItem=id=>tx('items','readwrite',s=>s.delete(id));
 const allItems=()=>tx('items','readonly',s=>s.getAll());
-const saveFolders=()=>tx('meta','readwrite',s=>s.put(folders,'folders'));
-const loadFolders=()=>tx('meta','readonly',s=>s.get('folders'));
+const saveFolders=()=>tx('meta','readwrite',s=>s.put(folders,'tree'));
+const loadMeta=k=>tx('meta','readonly',s=>s.get(k));
 
 function show(id,on){$(id).classList.toggle('show',on)}
 document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.sheet-bg').classList.remove('show'));
@@ -186,13 +203,19 @@ document.querySelectorAll('nav [data-v]').forEach(b=>b.onclick=()=>{
   document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
   ['vLib','vFolders'].forEach(v=>$('#'+v).hidden=v!==b.dataset.v);window.scrollTo(0,0)});
 
-function fillSelect(sel,val){sel.innerHTML=folders.map(f=>`<option ${f===val?'selected':''}>${esc(f)}</option>`).join('')}
-const count=f=>f==='הכל'?items.length:items.filter(i=>i.folder===f).length;
+function fillSelect(sel,val){sel.innerHTML=folders.map(f=>`<option ${f.name===val?'selected':''}>${esc(f.name)}</option>`).join('')}
+function fillSub(sel,main,val){const subs=subsOf(main);sel.innerHTML=`<option value="">— ישר בתיקייה הראשית —</option>`+subs.map(x=>`<option ${x===val?'selected':''}>${esc(x)}</option>`).join('')}
+const count=(f,sub)=>f==='הכל'?items.length:items.filter(i=>i.folder===f&&(!sub||i.sub===sub)).length;
+const where=i=>i.folder+(i.sub?' › '+i.sub:'');
 function renderChips(){
-  $('#chips').innerHTML=['הכל',...folders].map(f=>`<button class="chip ${f===cur?'on':''}" data-f="${esc(f)}">${esc(f)} · ${count(f)}</button>`).join('');
-  $('#chips').querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{cur=b.dataset.f;render()});
-  $('#flist').innerHTML=folders.map(f=>`<button class="btn sec" style="margin-top:10px" data-go="${esc(f)}">${esc(f)} · ${count(f)}</button>`).join('');
-  $('#flist').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{cur=b.dataset.go;document.querySelector('nav [data-v=vLib]').click();render()});
+  $('#chips').innerHTML=['הכל',...folders.map(f=>f.name)].map(f=>`<button class="chip ${f===cur?'on':''}" data-f="${esc(f)}">${esc(f)} · ${count(f)}</button>`).join('');
+  $('#chips').querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{cur=b.dataset.f;curSub='';render()});
+  const subs=cur==='הכל'?[]:subsOf(cur);
+  $('#subchips').innerHTML=subs.length?[['','הכל ב'+cur],...subs.map(x=>[x,x])].map(([v,l])=>`<button class="chip ${v===curSub?'on':''}" data-s="${esc(v)}">${esc(l)} · ${count(cur,v)}</button>`).join(''):'';
+  $('#subchips').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{curSub=b.dataset.s;render()});
+  $('#flist').innerHTML=folders.map((f,fi)=>`<div class="fgroup"><button data-go="${fi}" data-sub="">${esc(f.name)} · ${count(f.name)}</button><div class="fsubs">${f.subs.map(x=>`<button class="chip" data-go="${fi}" data-sub="${esc(x)}">${esc(x)} · ${count(f.name,x)}</button>`).join('')}</div></div>`).join('');
+  $('#flist').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{cur=folders[+b.dataset.go].name;curSub=b.dataset.sub;document.querySelector('nav [data-v=vLib]').click();render()});
+  const pv=$('#fParent').value;$('#fParent').innerHTML=`<option value="">תיקייה ראשית חדשה</option>`+folders.map(f=>`<option ${f.name===pv?'selected':''} value="${esc(f.name)}">בתוך „${esc(f.name)}”</option>`).join('');
 }
 function thumb(i){
   const k=kindOf(i.contentType),u=esc(urlOf(i));
@@ -204,11 +227,11 @@ function thumb(i){
 function render(){
   renderChips();
   const q=norm($('#q').value);
-  let list=items.filter(i=>cur==='הכל'||i.folder===cur);
+  let list=items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)));
   if(q)list=list.filter(i=>norm(i.name).includes(q)).sort((a,b)=>(norm(b.name)===q)-(norm(a.name)===q)||(norm(b.name).startsWith(q))-(norm(a.name).startsWith(q)));
   else list.sort((a,b)=>(b.created||0)-(a.created||0));
   if(!list.length){$('#grid').innerHTML=`<div class="empty">${q?'לא מצאתי משהו בשם הזה. נסי מילה אחרת':'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
-  $('#grid').innerHTML=list.map(i=>`<button class="item" data-id="${esc(i.id)}">${thumb(i)}<span class="meta"><b>${esc(i.name)}</b><small>${esc(i.folder)} · ${icon[kindOf(i.contentType)]}</small></span></button>`).join('');
+  $('#grid').innerHTML=list.map(i=>`<button class="item" data-id="${esc(i.id)}">${thumb(i)}<span class="meta"><b>${esc(i.name)}</b><small>${esc(where(i))} · ${icon[kindOf(i.contentType)]}</small></span></button>`).join('');
   $('#grid').querySelectorAll('.item').forEach(b=>b.onclick=()=>openItem(b.dataset.id));
 }
 $('#q').addEventListener('input',render);
@@ -221,7 +244,7 @@ async function shareOrSave(i){
 }
 function openItem(id){
   const i=items.find(x=>x.id===id);if(!i)return;open=i;
-  $('#vT').textContent=i.name;$('#vMeta').textContent=i.folder+' · '+icon[kindOf(i.contentType)];
+  $('#vT').textContent=i.name;$('#vMeta').textContent=where(i)+' · '+icon[kindOf(i.contentType)];
   const k=kindOf(i.contentType),u=urlOf(i),body=$('#vBody'),acts=$('#vActs');body.innerHTML='';acts.innerHTML='';
   if(k==='image')body.innerHTML=`<img alt="" src="${esc(u)}">`;
   else if(k==='video')body.innerHTML=`<video controls playsinline src="${esc(u)}"></video>`;
@@ -235,20 +258,22 @@ function openItem(id){
     const s=document.createElement('button');s.className='btn gold';s.textContent='לשלוח / לשמור בטלפון';s.onclick=()=>shareOrSave(i);acts.appendChild(s);
     if(k==='pdf'||k==='file'){const a=document.createElement('a');a.className='btn sec';a.href=u;a.target='_blank';a.rel='noopener';a.textContent='לפתוח';acts.appendChild(a)}
   }
-  $('#eName').value=i.name;fillSelect($('#eFolder'),i.folder);$('#del').textContent='למחוק';$('#del').dataset.sure='';
+  $('#eName').value=i.name;fillSelect($('#eFolder'),i.folder);fillSub($('#eSub'),$('#eFolder').value,i.sub||'');$('#del').textContent='למחוק';$('#del').dataset.sure='';
   show('#viewSheet',true);
 }
 $('#eSave').onclick=async()=>{
-  if(!open)return;const name=$('#eName').value.trim(),folder=$('#eFolder').value;if(!name){toast('צריך שם');return}
+  if(!open)return;const name=$('#eName').value.trim(),folder=$('#eFolder').value,sub=$('#eSub').value;if(!name){toast('צריך שם');return}
   if(items.some(i=>i.id!==open.id&&norm(i.name)===norm(name))){toast('כבר יש משהו בשם הזה');return}
-  try{Object.assign(open,{name,folder});await putItem(open);toast('נשמר ✓');show('#viewSheet',false);render()}catch{toast('השמירה נכשלה')}
+  try{Object.assign(open,{name,folder,sub});await putItem(open);toast('נשמר ✓');show('#viewSheet',false);render()}catch{toast('השמירה נכשלה')}
 };
 $('#del').onclick=async()=>{
   const b=$('#del');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב למחיקה';return}
   try{await delItem(open.id);if(urls.has(open.id)){URL.revokeObjectURL(urls.get(open.id));urls.delete(open.id)}items=items.filter(x=>x!==open);toast('נמחק');show('#viewSheet',false);render()}catch{toast('המחיקה נכשלה')}
 };
 
-function resetAdd(){pending=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#step1').hidden=false;$('#save').disabled=false;$('#save').textContent='לשמור';fillSelect($('#folder'),cur!=='הכל'?cur:folders[0])}
+function resetAdd(){pending=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#step1').hidden=false;$('#save').disabled=false;$('#save').textContent='לשמור';fillSelect($('#folder'),cur!=='הכל'?cur:folders[0].name);fillSub($('#sub'),$('#folder').value,curSub)}
+$('#folder').onchange=()=>fillSub($('#sub'),$('#folder').value,'');
+$('#eFolder').onchange=()=>fillSub($('#eSub'),$('#eFolder').value,'');
 $('#navAdd').onclick=()=>{resetAdd();show('#addSheet',true)};
 function setFile(f){
   if(!f)return;pending=f;$('#addErr').textContent='';$('#step1').hidden=true;
@@ -257,33 +282,36 @@ function setFile(f){
   $('#pend').innerHTML=`<div class="pending"><div class="thumb">${prev}</div><div><b>${esc(f.name)}</b><br><small>${(f.size/1048576).toFixed(1)}MB</small><br><button class="chip" id="chg" style="margin-top:6px">להחליף</button></div></div>`;
   $('#chg').onclick=()=>{pending=null;$('#pend').innerHTML='';$('#step1').hidden=false;$('#file').value=''};
   $('#name').value='';$('#name').focus();
-  if(k==='video'&&folders.includes('סרטונים'))$('#folder').value='סרטונים';
+  const auto=k==='video'?'סרטונים':k==='image'?'תמונות':'';if(auto&&fOf(auto)&&cur==='הכל'){$('#folder').value=auto;fillSub($('#sub'),auto,'')}
 }
 $('#file').onchange=e=>setFile(e.target.files[0]);
 $('#paste').addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])][0];if(f){e.preventDefault();setFile(f)}});
 $('#save').onclick=async()=>{
-  const name=$('#name').value.trim(),folder=$('#folder').value,text=$('#paste').value.trim();
+  const name=$('#name').value.trim(),folder=$('#folder').value,sub=$('#sub').value,text=$('#paste').value.trim();
   if(!pending&&!text){$('#addErr').textContent='קודם בוחרים קובץ או מדביקים טקסט.';return}
   if(!name){$('#addErr').textContent='איך לקרוא לזה? כתבי שם.';$('#name').focus();return}
   if(items.some(i=>norm(i.name)===norm(name))){$('#addErr').textContent='כבר יש משהו בשם הזה. בחרי שם קצת אחר.';return}
   if(!idb){$('#addErr').textContent='האחסון בטלפון לא זמין. נסי לפתוח שוב את האפליקציה.';return}
   $('#save').disabled=true;$('#save').textContent='שומר…';
-  const row={id:uid(),name,folder,created:Date.now()};
+  const row={id:uid(),name,folder,sub,created:Date.now()};
   if(pending)Object.assign(row,{blob:pending,contentType:pending.type||'application/octet-stream',fileName:pending.name,size:pending.size});else row.text=text;
   try{await putItem(row);items.push(row);show('#addSheet',false);toast('נשמר בשם „'+name+'” ✓');render()}
   catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#addErr').textContent=e&&e.name==='QuotaExceededError'?'אין מספיק מקום בטלפון. צריך למחוק משהו.':'השמירה נכשלה, נסי שוב.'}
 };
 $('#fSave').onclick=async()=>{
-  const n=$('#fName').value.trim();if(!n)return;
-  if(folders.includes(n)||n==='הכל'){toast('כבר יש תיקייה כזאת');return}
-  folders=[...folders,n];try{await saveFolders()}catch{}$('#fName').value='';render();toast('נפתחה תיקייה „'+n+'”');
+  const n=$('#fName').value.trim(),p=$('#fParent').value;if(!n)return;
+  if(p){const f=fOf(p);if(f.subs.includes(n)){toast('כבר יש תיקייה כזאת');return}f.subs.push(n)}
+  else{if(fOf(n)||n==='הכל'){toast('כבר יש תיקייה כזאת');return}folders.push({name:n,subs:[]})}
+  try{await saveFolders()}catch{}$('#fName').value='';render();toast('נפתחה תיקייה „'+n+'”'+(p?' בתוך „'+p+'”':''));
 };
 
 render();
 (async()=>{
   try{
     idb=await openDB();
-    const f=await loadFolders();if(Array.isArray(f)&&f.length)folders=f;
+    const t=await loadMeta('tree');
+    if(Array.isArray(t)&&t.length&&typeof t[0]==='object')folders=t;
+    else{const old=await loadMeta('folders');if(Array.isArray(old))old.forEach(n=>{if(typeof n==='string'&&!fOf(n))folders.push({name:n,subs:[]})})}
     items=(await allItems()).filter(i=>i&&typeof i.name==='string');
     try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
     $('#status').textContent='';
