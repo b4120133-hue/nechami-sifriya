@@ -1,5 +1,5 @@
 // library app: newest page from the server, saved copy if offline or slow (6s)
-const C='nechami-sifriya-v2';
+const C='nechami-sifriya-v3';
 self.addEventListener('install',()=>self.skipWaiting());
 self.addEventListener('activate',e=>e.waitUntil((async()=>{for(const k of await caches.keys())if(k.startsWith('nechami-sifriya-')&&k!==C)await caches.delete(k);await self.clients.claim()})()));
 self.addEventListener('fetch',e=>{
