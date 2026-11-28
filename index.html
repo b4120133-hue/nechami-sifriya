@@ -204,7 +204,8 @@ const DEF=[
  {name:'פרסומים',subs:['השבת אבידה','שידוכים','יד שנייה','תמונות פרסום']}];
 let inbox=[],sortMode=false,sortCur=null,idb=null,items=[],folders=JSON.parse(JSON.stringify(DEF)),cur='הכל',curSub='',curAdv='',advs=[],pending=null,open=null,pendingRow=null;
 const AD_SUBS=['סרטוני פרסום','תמונות פרסום'];
-const isAd=sub=>AD_SUBS.includes(sub);
+const AD_FOLDER='פרסומים';
+const isAd=(folder,sub)=>folder===AD_FOLDER||AD_SUBS.includes(sub);
 const findAdv=n=>advs.find(a=>norm(a)===norm(n));
 const saveAdvs=()=>tx('meta','readwrite',s=>s.put(advs,'advertisers'));
 const fOf=n=>folders.find(f=>f.name===n);
@@ -247,8 +248,9 @@ function renderChips(){
   const subs=cur==='הכל'?[]:subsOf(cur);
   $('#subchips').innerHTML=subs.length?[['','הכל ב'+cur],...subs.map(x=>[x,x])].map(([v,l])=>`<button class="chip ${v===curSub?'on':''}" data-s="${esc(v)}">${esc(l)} · ${count(cur,v)}</button>`).join(''):'';
   $('#subchips').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{curSub=b.dataset.s;curAdv='';render()});
-  const inSub=a=>items.filter(i=>i.folder===cur&&i.sub===curSub&&(!a||i.adv===a)).length;
-  $('#advchips').innerHTML=isAd(curSub)?(advs.length?[['','כל המפרסמים'],...advs.map(x=>[x,'📁 '+x])].map(([v,l])=>`<button class="chip ${v===curAdv?'on':''}" data-a="${esc(v)}">${esc(l)} · ${inSub(v)}</button>`).join(''):'<span class="note">עוד אין מפרסמים. כשמעלים לכאן, האפליקציה תשאל לאיזה מפרסם.</span>'):'';
+  const inSub=a=>items.filter(i=>i.folder===cur&&(!curSub||i.sub===curSub)&&(!a||(a==='__none'?!i.adv:i.adv===a))).length;
+  const noAdv=inSub('__none');
+  $('#advchips').innerHTML=cur!=='הכל'&&isAd(cur,curSub)?(advs.length?[['','כל המפרסמים'],...advs.map(x=>[x,'📁 '+x]),...(noAdv?[['__none','⚠ בלי מפרסם – צריך לסדר']]:[])].map(([v,l])=>`<button class="chip ${v===curAdv?'on':''}" data-a="${esc(v)}">${esc(l)} · ${inSub(v)}</button>`).join(''):'<span class="note">עוד אין מפרסמים. כשמעלים לכאן, האפליקציה תשאל לאיזה מפרסם.</span>'):'';
   $('#advchips').querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{curAdv=b.dataset.a;render()});
   $('#advlist').innerHTML=advs.length?advs.map(x=>`<button class="chip" data-adv="${esc(x)}">📁 ${esc(x)} · ${items.filter(i=>i.adv===x).length}</button>`).join(''):'<span class="note">עוד אין מפרסמים.</span>';
   $('#advlist').querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{cur='הכל';curSub='';curAdv='';$('#q').value=b.dataset.adv;document.querySelector('nav [data-v=vLib]').click();render()});
@@ -268,7 +270,7 @@ function render(){
   renderChips();
   const ib=$('#inboxBar');ib.hidden=!inbox.length;ib.textContent='יש '+inbox.length+' קבצים שמחכים למיון – להתחיל לסדר';
   const q=norm($('#q').value);
-  let list=q?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)&&(!curAdv||i.adv===curAdv)));
+  let list=q?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)&&(!curAdv||(curAdv==='__none'?!i.adv:i.adv===curAdv))));
   if(q)list=list.filter(i=>norm(i.name).includes(q)||norm(i.adv).includes(q)).sort((a,b)=>(norm(b.name)===q)-(norm(a.name)===q)||(norm(b.name).startsWith(q))-(norm(a.name).startsWith(q)));
   else list.sort((a,b)=>(b.created||0)-(a.created||0));
   if(!list.length){$('#grid').innerHTML=`<div class="empty">${q?(items.length?'לא מצאתי משהו בשם הזה. יש בספרייה '+items.length+' פריטים, נסי מילה אחרת':'הספרייה עדיין ריקה במכשיר הזה'):'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
@@ -299,12 +301,12 @@ function openItem(id){
     const s=document.createElement('button');s.className='btn gold';s.textContent='לשלוח / לשמור בטלפון';s.onclick=()=>shareOrSave(i);acts.appendChild(s);
     if(k==='pdf'||k==='file'){const a=document.createElement('a');a.className='btn sec';a.href=u;a.target='_blank';a.rel='noopener';a.textContent='לפתוח';acts.appendChild(a)}
   }
-  $('#eName').value=i.name;fillSelect($('#eFolder'),i.folder);fillSub($('#eSub'),$('#eFolder').value,i.sub||'');$('#eAdv').value=i.adv||'';$('#eAdvBox').hidden=!isAd($('#eSub').value);$('#del').textContent='למחוק';$('#del').dataset.sure='';
+  $('#eName').value=i.name;fillSelect($('#eFolder'),i.folder);fillSub($('#eSub'),$('#eFolder').value,i.sub||'');$('#eAdv').value=i.adv||'';$('#eAdvBox').hidden=!isAd($('#eFolder').value,$('#eSub').value);$('#del').textContent='למחוק';$('#del').dataset.sure='';
   show('#viewSheet',true);
 }
 $('#eSave').onclick=async()=>{
   if(!open)return;const name=$('#eName').value.trim(),folder=$('#eFolder').value,sub=$('#eSub').value;let adv='';
-  if(isAd(sub)){const a=$('#eAdv').value.trim();if(!a){toast('צריך לבחור מפרסם');return}const ex=findAdv(a);if(!ex){toast('אין עדיין תיקייה למפרסם הזה. פותחים אותה בהעלאה או במסך תיקיות');return}adv=ex}if(!name){toast('צריך שם');return}
+  if(isAd(folder,sub)){const a=$('#eAdv').value.trim();if(!a){toast('בפרסומים חייבים לבחור מפרסם');$('#eAdv').focus();return}let ex=findAdv(a);if(!ex){advs.push(a);advs.sort((x,y)=>x.localeCompare(y,'he'));try{await saveAdvs()}catch{}ex=a;toast('נפתחה תיקייה למפרסם „'+a+'”')}adv=ex}if(!name){toast('צריך שם');return}
   if(items.some(i=>i.id!==open.id&&norm(i.name)===norm(name))){toast('כבר יש משהו בשם הזה');return}
   try{Object.assign(open,{name,folder,sub,adv});await putItem(open);toast('נשמר ✓');show('#viewSheet',false);render()}catch{toast('השמירה נכשלה')}
 };
@@ -315,9 +317,10 @@ $('#del').onclick=async()=>{
 
 function resetAdd(){pending=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#step1').hidden=false;$('#save').disabled=false;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;$('#save').textContent='לשמור';fillSelect($('#folder'),cur!=='הכל'?cur:folders[0].name);fillSub($('#sub'),$('#folder').value,curSub);$('#adv').value=curAdv;pendingRow=null;syncAdv()}
 $('#folder').onchange=()=>{fillSub($('#sub'),$('#folder').value,'');syncAdv()};
-$('#eFolder').onchange=()=>{fillSub($('#eSub'),$('#eFolder').value,'');$('#eAdvBox').hidden=true};
-$('#eSub').onchange=()=>$('#eAdvBox').hidden=!isAd($('#eSub').value);
-const syncAdv=()=>{$('#advBox').hidden=!isAd($('#sub').value);$('#newAdv').hidden=true};
+const syncEAdv=()=>$('#eAdvBox').hidden=!isAd($('#eFolder').value,$('#eSub').value);
+$('#eFolder').onchange=()=>{fillSub($('#eSub'),$('#eFolder').value,'');syncEAdv()};
+$('#eSub').onchange=syncEAdv;
+const syncAdv=()=>{$('#advBox').hidden=!isAd($('#folder').value,$('#sub').value);$('#newAdv').hidden=true;$('#save').hidden=false};
 $('#sub').onchange=syncAdv;
 $('#navAdd').onclick=()=>{resetAdd();show('#addSheet',true)};
 function setFile(f){
@@ -363,9 +366,9 @@ $('#save').onclick=async()=>{
   if(!idb){$('#addErr').textContent='האחסון בטלפון לא זמין. נסי לפתוח שוב את האפליקציה.';return}
   const row={id:uid(),name,folder,sub,created:Date.now()};
   if(pending)Object.assign(row,{blob:pending,contentType:pending.type||'application/octet-stream',fileName:pending.name,size:pending.size});else row.text=text;
-  if(isAd(sub)){
+  if(isAd(folder,sub)){
     const a=$('#adv').value.trim();
-    if(!a){$('#addErr').textContent='לאיזה מפרסם לשייך את זה? כתבי את שם המפרסם.';$('#adv').focus();return}
+    if(!a){$('#addErr').textContent='כל פרסום חייב להיכנס לתיקייה של מפרסם. כתבי את שם המפרסם.';$('#adv').focus();return}
     const ex=findAdv(a);
     if(ex){row.adv=ex;return commit(row)}
     pendingRow=row;$('#newAdvQ').textContent='אין עדיין תיקייה למפרסם „'+a+'”. לפתוח תיקייה חדשה?';$('#newAdvName').value=a;$('#newAdv').hidden=false;$('#save').hidden=true;$('#newAdvName').focus();return;
