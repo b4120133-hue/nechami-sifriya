@@ -100,6 +100,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
     <div class="card">
       <h2>מה להביא?</h2>
       <input id="q" class="search" type="search" placeholder="כתבי שם… למשל: עוגת שמרים" autocomplete="off" enterkeyhint="search" aria-label="חיפוש לפי שם">
+      <button class="btn gold" id="inboxBar" hidden></button>
       <div class="chips" id="chips"></div>
       <div class="chips sub" id="subchips"></div>
       <div class="chips sub" id="advchips"></div>
@@ -139,7 +140,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
   <div class="sheet">
     <div class="sheet-head"><h3 id="addT">העלאה לספרייה</h3><button class="x" data-close aria-label="סגירה">×</button></div>
     <div id="step1">
-      <label class="imgbox" style="margin-top:12px"><span class="ic">✦</span><b>לבחור קובץ</b><br>תמונה, סרטון, PDF או מסמך (עד 20MB)<input type="file" id="file" hidden></label>
+      <label class="imgbox" style="margin-top:12px"><span class="ic">✦</span><b>לבחור קבצים</b><br>אפשר לבחור אחד או הרבה ביחד: תמונות, סרטונים, PDF<input type="file" id="file" multiple hidden></label>
       <label for="paste">או להדביק כאן טקסט / מתכון / קישור</label>
       <textarea id="paste" placeholder="הדביקי כאן…"></textarea>
     </div>
@@ -164,6 +165,11 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
     </div>
     <p id="addErr" class="err" role="alert"></p>
     <button class="btn gold" id="save">לשמור</button>
+    <div id="sortActs" hidden>
+      <button class="btn sec" id="sortSkip">לדלג – נחזור אליו בסוף</button>
+      <button class="btn danger" id="sortDrop">להוציא את הקובץ הזה מהרשימה</button>
+      <p class="note" style="text-align:center">אפשר לסגור באמצע. מה שלא מוין יחכה כאן לפעם הבאה.</p>
+    </div>
   </div>
 </div>
 
@@ -194,7 +200,7 @@ const DEF=[
  {name:'סרטונים',subs:['סרטוני חיזוק','סרטוני פרסום','סרטוני נחמית']},
  {name:'תמונות',subs:['תמונות משפחה','תמונות עסק','תמונות מודעות']},
  {name:'פרסומים',subs:['השבת אבידה','שידוכים','יד שנייה','תמונות פרסום']}];
-let idb=null,items=[],folders=JSON.parse(JSON.stringify(DEF)),cur='הכל',curSub='',curAdv='',advs=[],pending=null,open=null,pendingRow=null;
+let inbox=[],sortMode=false,sortCur=null,idb=null,items=[],folders=JSON.parse(JSON.stringify(DEF)),cur='הכל',curSub='',curAdv='',advs=[],pending=null,open=null,pendingRow=null;
 const AD_SUBS=['סרטוני פרסום','תמונות פרסום'];
 const isAd=sub=>AD_SUBS.includes(sub);
 const findAdv=n=>advs.find(a=>norm(a)===norm(n));
@@ -210,7 +216,10 @@ const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
 const urlOf=i=>{if(!i.blob)return'';if(!urls.has(i.id))urls.set(i.id,URL.createObjectURL(i.blob));return urls.get(i.id)};
 
 /* ---- storage on this device (IndexedDB), like the other Nechami apps ---- */
-function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('nechami-sifriya',1);r.onupgradeneeded=()=>{const d=r.result;d.createObjectStore('items',{keyPath:'id'});d.createObjectStore('meta')};r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)})}
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('nechami-sifriya',2);r.onupgradeneeded=()=>{const d=r.result;for(const s of ['items','inbox'])if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta')};r.onsuccess=()=>{const d=r.result;d.onversionchange=()=>d.close();res(d)};r.onerror=()=>rej(r.error)})}
+const allInbox=()=>tx('inbox','readonly',s=>s.getAll());
+const delInbox=id=>tx('inbox','readwrite',s=>s.delete(id));
+const putInbox=x=>tx('inbox','readwrite',s=>s.put(x));
 const tx=(st,mode,fn)=>new Promise((res,rej)=>{const t=idb.transaction(st,mode);const out=fn(t.objectStore(st));t.oncomplete=()=>res(out&&out.result!==undefined?out.result:out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
 const putItem=i=>tx('items','readwrite',s=>s.put(i));
 const delItem=id=>tx('items','readwrite',s=>s.delete(id));
@@ -255,6 +264,7 @@ function thumb(i){
 }
 function render(){
   renderChips();
+  const ib=$('#inboxBar');ib.hidden=!inbox.length;ib.textContent='יש '+inbox.length+' קבצים שמחכים למיון – להתחיל לסדר';
   const q=norm($('#q').value);
   let list=q?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)&&(!curAdv||i.adv===curAdv)));
   if(q)list=list.filter(i=>norm(i.name).includes(q)||norm(i.adv).includes(q)).sort((a,b)=>(norm(b.name)===q)-(norm(a.name)===q)||(norm(b.name).startsWith(q))-(norm(a.name).startsWith(q)));
@@ -301,7 +311,7 @@ $('#del').onclick=async()=>{
   try{await delItem(open.id);if(urls.has(open.id)){URL.revokeObjectURL(urls.get(open.id));urls.delete(open.id)}items=items.filter(x=>x!==open);toast('נמחק');show('#viewSheet',false);render()}catch{toast('המחיקה נכשלה')}
 };
 
-function resetAdd(){pending=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#step1').hidden=false;$('#save').disabled=false;$('#save').hidden=false;$('#save').textContent='לשמור';fillSelect($('#folder'),cur!=='הכל'?cur:folders[0].name);fillSub($('#sub'),$('#folder').value,curSub);$('#adv').value=curAdv;pendingRow=null;syncAdv()}
+function resetAdd(){pending=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#step1').hidden=false;$('#save').disabled=false;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;$('#save').textContent='לשמור';fillSelect($('#folder'),cur!=='הכל'?cur:folders[0].name);fillSub($('#sub'),$('#folder').value,curSub);$('#adv').value=curAdv;pendingRow=null;syncAdv()}
 $('#folder').onchange=()=>{fillSub($('#sub'),$('#folder').value,'');syncAdv()};
 $('#eFolder').onchange=()=>{fillSub($('#eSub'),$('#eFolder').value,'');$('#eAdvBox').hidden=true};
 $('#eSub').onchange=()=>$('#eAdvBox').hidden=!isAd($('#eSub').value);
@@ -317,10 +327,28 @@ function setFile(f){
   $('#name').focus();
   const auto=k==='video'?'סרטונים':k==='image'?'תמונות':'';if(auto&&fOf(auto)&&cur==='הכל'){$('#folder').value=auto;fillSub($('#sub'),auto,'');syncAdv()}
 }
-$('#file').onchange=e=>setFile(e.target.files[0]);
+$('#file').onchange=async e=>{const fs=[...e.target.files];if(fs.length>1){await addToInbox(fs);startSort()}else setFile(fs[0])};
+async function addToInbox(fs){const now=Date.now();for(const [n,f] of fs.entries()){const x={id:now.toString(36)+'-'+n+'-'+Math.random().toString(36).slice(2,6),blob:f,fileName:f.name,contentType:f.type||'application/octet-stream',size:f.size,created:now+n};try{await putInbox(x)}catch{}inbox.push(x)}}
+function startSort(){if(!inbox.length){sortMode=false;show('#addSheet',false);render();return}sortMode=true;openSort(inbox[0])}
+function openSort(x){
+  resetAdd();sortCur=x;
+  if(x.blob)setFile(new File([x.blob],x.fileName||'קובץ',{type:x.contentType}));else{$('#paste').value=x.text||''}
+  $('#addT').textContent='מיון: נשארו '+inbox.length+' קבצים';$('#sortActs').hidden=false;$('#sortDrop').textContent='להוציא את הקובץ הזה מהרשימה';$('#sortDrop').dataset.sure='';
+  const c=$('#chg');if(c)c.hidden=true;
+  show('#addSheet',true);
+}
+$('#sortSkip').onclick=()=>{if(inbox.length>1){inbox.push(inbox.shift())}openSort(inbox[0])};
+$('#sortDrop').onclick=async()=>{const b=$('#sortDrop');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב';return}
+  try{await delInbox(sortCur.id)}catch{}inbox=inbox.filter(x=>x!==sortCur);toast('הוצא מהרשימה');startSort()};
+$('#inboxBar').onclick=startSort;
+document.querySelectorAll('#addSheet [data-close]').forEach(b=>b.addEventListener('click',()=>{sortMode=false;render()}));
+$('#addSheet').addEventListener('click',e=>{if(e.target===$('#addSheet')){sortMode=false;render()}});
 $('#paste').addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])][0];if(f){e.preventDefault();setFile(f)}});
 async function commit(row){
   $('#save').disabled=true;$('#save').textContent='שומר…';
+  if(sortMode&&sortCur){try{await putItem(row);items.push(row);try{await delInbox(sortCur.id)}catch{}inbox=inbox.filter(z=>z!==sortCur);toast('נשמר בשם „'+row.name+'”'+(row.adv?' אצל '+row.adv:'')+' ✓');render();
+    if(inbox.length)openSort(inbox[0]);else{sortMode=false;show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';render();toast('הכול מסודר ✓')}}
+    catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#addErr').textContent=e&&e.name==='QuotaExceededError'?'אין מספיק מקום בטלפון. צריך למחוק משהו.':'השמירה נכשלה, נסי שוב.'}return}
   try{await putItem(row);items.push(row);show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';document.querySelector('nav [data-v=vLib]').click();toast('נשמר בשם „'+row.name+'”'+(row.adv?' אצל '+row.adv:'')+' ✓');render()}
   catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#addErr').textContent=e&&e.name==='QuotaExceededError'?'אין מספיק מקום בטלפון. צריך למחוק משהו.':'השמירה נכשלה, נסי שוב.'}
 }
@@ -345,9 +373,9 @@ $('#save').onclick=async()=>{
 $('#newAdvOk').onclick=async()=>{
   const n=$('#newAdvName').value.trim();if(!n||!pendingRow)return;
   const ex=findAdv(n);if(!ex){advs.push(n);advs.sort((x,y)=>x.localeCompare(y,'he'));try{await saveAdvs()}catch{}}
-  pendingRow.adv=ex||n;$('#newAdv').hidden=true;$('#save').hidden=false;const r=pendingRow;pendingRow=null;commit(r);
+  pendingRow.adv=ex||n;$('#newAdv').hidden=true;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;const r=pendingRow;pendingRow=null;commit(r);
 };
-$('#newAdvNo').onclick=()=>{pendingRow=null;$('#newAdv').hidden=true;$('#save').hidden=false;$('#adv').focus()};
+$('#newAdvNo').onclick=()=>{pendingRow=null;$('#newAdv').hidden=true;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;$('#adv').focus()};
 $('#fSave').onclick=async()=>{
   const n=$('#fName').value.trim(),p=$('#fParent').value;if(!n)return;
   if(p){const f=fOf(p);if(f.subs.includes(n)){toast('כבר יש תיקייה כזאת');return}f.subs.push(n)}
@@ -363,11 +391,13 @@ render();
     if(Array.isArray(t)&&t.length&&typeof t[0]==='object')folders=t;
     else{const old=await loadMeta('folders');if(Array.isArray(old))old.forEach(n=>{if(typeof n==='string'&&!fOf(n))folders.push({name:n,subs:[]})})}
     const av=await loadMeta('advertisers');if(Array.isArray(av))advs=av.filter(v=>typeof v==='string');
+    try{inbox=(await allInbox()).sort((p,q)=>(p.created||0)-(q.created||0))}catch{}
     items=(await allItems()).filter(i=>i&&typeof i.name==='string');
     try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
     $('#status').textContent='';
   }catch{$('#status').textContent='לא הצלחתי לפתוח את האחסון בטלפון.'}
   render();
+  if(location.search.includes('inbox')){history.replaceState(null,'',location.pathname);if(inbox.length)startSort()}
 })();
 }
 </script>
