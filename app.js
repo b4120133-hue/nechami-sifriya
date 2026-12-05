@@ -1,0 +1,358 @@
+/* הספרייה של נחמי – Google Drive version.
+   The library lives in the Drive folder ROOT. Structure: ROOT/<main>/<sub>/<advertiser>/files
+   Files shared from the phone wait in the local IndexedDB "inbox" until they are sorted and uploaded. */
+{
+const CLIENT_ID='927937584842-r10vtf6s84u2lmfrt78j24dc3elvqn4l.apps.googleusercontent.com';
+const ROOT='1wbNQCwKWjAFMYGvmqzTgHYWK2jDPR7cz';
+const SCOPE='https://www.googleapis.com/auth/drive';
+const API='https://www.googleapis.com/drive/v3';
+const FOLDER='application/vnd.google-apps.folder';
+const ORDER=['מתכונים','סרטונים','תמונות','פרסומים'];
+const AD_SUBS=['סרטוני פרסום','תמונות פרסום'];
+const AD_FOLDER='פרסומים';
+const isAd=(folder,sub)=>folder===AD_FOLDER||AD_SUBS.includes(sub);
+
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const norm=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
+const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)};
+const kindOf=ct=>!ct?'text':ct.startsWith('image/')?'image':ct.startsWith('video/')?'video':ct==='application/pdf'?'pdf':ct==='text/plain'?'text':'file';
+const icon={image:'תמונה',video:'סרטון',pdf:'PDF',file:'קובץ',text:'טקסט'};
+const mb=n=>(n/1048576).toFixed(1)+'MB';
+
+/* ---------- state ---------- */
+let token=null,tokenExp=0,tokenClient=null,waiters=[];
+let folders=[];            // [{name,id,subs:[{name,id}]}]
+let fmap=new Map();        // folderId -> {name,parent}
+let items=[],advs=[],loaded=false;
+let cur='הכל',curSub='',curAdv='',pending=null,open=null,pendingRow=null;
+let inbox=[],sortMode=false,sortCur=null,idb=null,localItems=[];
+
+/* ---------- local storage (inbox queue + items saved before Drive) ---------- */
+function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('nechami-sifriya',2);r.onupgradeneeded=()=>{const d=r.result;for(const s of ['items','inbox'])if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta')};r.onsuccess=()=>{const d=r.result;d.onversionchange=()=>d.close();res(d)};r.onerror=()=>rej(r.error)})}
+const tx=(st,mode,fn)=>new Promise((res,rej)=>{const t=idb.transaction(st,mode);const out=fn(t.objectStore(st));t.oncomplete=()=>res(out&&out.result!==undefined?out.result:out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
+const getAll=st=>tx(st,'readonly',s=>s.getAll());
+const delKey=(st,id)=>tx(st,'readwrite',s=>s.delete(id));
+const putKey=(st,x)=>tx(st,'readwrite',s=>s.put(x));
+
+/* ---------- Google sign-in ---------- */
+try{const t=JSON.parse(localStorage.getItem('gtok')||'null');if(t&&t.exp>Date.now()+60000){token=t.token;tokenExp=t.exp}}catch{}
+function initGis(){
+  if(tokenClient||!window.google?.accounts?.oauth2)return!!tokenClient;
+  tokenClient=google.accounts.oauth2.initTokenClient({client_id:CLIENT_ID,scope:SCOPE,
+    callback:r=>{if(r&&r.access_token){token=r.access_token;tokenExp=Date.now()+(r.expires_in-60)*1000;try{localStorage.setItem('gtok',JSON.stringify({token,exp:tokenExp}))}catch{};$('#authCard').hidden=true;const w=waiters;waiters=[];w.forEach(f=>f.res(token))}else{const w=waiters;waiters=[];w.forEach(f=>f.rej(new Error('auth')))}},
+    error_callback:e=>{$('#authNote').textContent='ההתחברות לא הושלמה. נסי שוב.';const w=waiters;waiters=[];w.forEach(f=>f.rej(new Error('auth')))}});
+  return true;
+}
+function login(){if(!initGis()){toast('רגע, החיבור ל-Google עוד נטען…');return}tokenClient.requestAccessToken({prompt:token?'':'select_account'})}
+$('#loginBtn').onclick=()=>{$('#authNote').textContent='';login()};
+function needToken(){
+  if(token&&Date.now()<tokenExp)return Promise.resolve(token);
+  $('#authCard').hidden=false;$('#status').textContent='';
+  return new Promise((res,rej)=>waiters.push({res,rej}));
+}
+async function api(path,opt={}){
+  const t=await needToken();
+  const r=await fetch(path.startsWith('http')?path:API+path,{...opt,headers:{...(opt.headers||{}),Authorization:'Bearer '+t}});
+  if(r.status===401){token=null;try{localStorage.removeItem('gtok')}catch{};return api(path,opt)}
+  if(!r.ok){const e=new Error('drive '+r.status);e.status=r.status;try{e.body=await r.text()}catch{};throw e}
+  return r;
+}
+const q=s=>encodeURIComponent(s);
+async function list(query,fields){
+  let out=[],pt='';
+  do{const r=await (await api(`/files?q=${q(query)}&fields=nextPageToken,files(${fields})&pageSize=1000&supportsAllDrives=true&includeItemsFromAllDrives=true${pt?'&pageToken='+pt:''}`)).json();out=out.concat(r.files||[]);pt=r.nextPageToken||''}while(pt);
+  return out;
+}
+const qs=s=>"'"+String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'";
+
+/* ---------- load the library from Drive ---------- */
+async function loadDrive(){
+  $('#status').textContent='טוען את הספרייה מהדרייב…';
+  fmap=new Map([[ROOT,{name:'',parent:null}]]);
+  let frontier=[ROOT],all=[];
+  while(frontier.length){
+    const next=[];
+    for(let i=0;i<frontier.length;i+=40){
+      const chunk=frontier.slice(i,i+40);
+      const fs=await list(`mimeType='${FOLDER}' and trashed=false and (${chunk.map(id=>qs(id)+' in parents').join(' or ')})`,'id,name,parents');
+      fs.forEach(f=>{const p=f.parents.find(x=>chunk.includes(x));if(!fmap.has(f.id)){fmap.set(f.id,{name:f.name,parent:p});next.push(f.id);all.push(f)}});
+    }
+    frontier=next;
+  }
+  const chain=id=>{const out=[];while(id&&id!==ROOT){const f=fmap.get(id);if(!f)return null;out.unshift(f.name);id=f.parent}return id===ROOT?out:null};
+  // tree
+  const mains=[...fmap].filter(([id,f])=>f.parent===ROOT).map(([id,f])=>({name:f.name,id,subs:[...fmap].filter(([sid,s])=>s.parent===id).map(([sid,s])=>({name:s.name,id:sid}))}));
+  mains.sort((a,b)=>(ORDER.indexOf(a.name)+1||99)-(ORDER.indexOf(b.name)+1||99)||a.name.localeCompare(b.name,'he'));
+  folders=mains;
+  // advertisers: folders under an advertising location
+  const advSet=new Set();
+  for(const [id,f] of fmap){const c=chain(id);if(c&&c.length===3&&isAd(c[0],c[1]))advSet.add(f.name)}
+  advs=[...advSet].sort((a,b)=>a.localeCompare(b,'he'));
+  // files
+  const ids=[...fmap.keys()];let files=[];
+  for(let i=0;i<ids.length;i+=40){
+    const chunk=ids.slice(i,i+40);
+    files=files.concat(await list(`mimeType!='${FOLDER}' and trashed=false and (${chunk.map(id=>qs(id)+' in parents').join(' or ')})`,'id,name,mimeType,size,parents,createdTime,thumbnailLink,webViewLink,description'));
+  }
+  items=files.map(f=>{
+    const p=f.parents.find(x=>fmap.has(x));const c=chain(p)||[];
+    const main=c[0]||'',sub=c[1]||'',adv=c.length>=3&&isAd(c[0],c[1])?c[2]:'';
+    const display=f.description&&f.description.startsWith('name:')?f.description.slice(5):f.name.replace(/\.[^.]{1,5}$/,'');
+    return {id:f.id,name:display,fileName:f.name,contentType:f.mimeType,size:+f.size||0,folder:main||'כללי',sub:adv?c[1]:(c.length>=2?c[1]:''),adv,created:Date.parse(f.createdTime)||0,thumb:f.thumbnailLink||'',web:f.webViewLink||'',parent:p};
+  });
+  loaded=true;$('#status').textContent='';render();
+}
+async function folderId(main,sub,adv,create=true){
+  let parent=ROOT;
+  for(const name of [main,sub,adv].filter(Boolean)){
+    let id=[...fmap].find(([fid,f])=>f.parent===parent&&f.name===name)?.[0];
+    if(!id){
+      if(!create)return null;
+      const r=await (await api('/files?fields=id,name&supportsAllDrives=true',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,mimeType:FOLDER,parents:[parent]})})).json();
+      id=r.id;fmap.set(id,{name,parent});
+    }
+    parent=id;
+  }
+  return parent;
+}
+function refreshTree(){
+  const mains=[...fmap].filter(([id,f])=>f.parent===ROOT).map(([id,f])=>({name:f.name,id,subs:[...fmap].filter(([sid,s])=>s.parent===id).map(([sid,s])=>({name:s.name,id:sid}))}));
+  mains.sort((a,b)=>(ORDER.indexOf(a.name)+1||99)-(ORDER.indexOf(b.name)+1||99)||a.name.localeCompare(b.name,'he'));
+  folders=mains;
+}
+
+/* ---------- upload (resumable, with progress) ---------- */
+function extOf(n){const m=String(n||'').match(/\.[A-Za-z0-9]{1,5}$/);return m?m[0]:''}
+async function uploadBlob(blob,name,type,parent,onProg){
+  const t=await needToken();
+  const meta={name,parents:[parent],description:'name:'+name.replace(/\.[^.]{1,5}$/,'')};
+  const init=await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&supportsAllDrives=true&fields=id,name,mimeType,size,parents,createdTime,thumbnailLink,webViewLink',
+    {method:'POST',headers:{Authorization:'Bearer '+t,'Content-Type':'application/json; charset=UTF-8','X-Upload-Content-Type':type||'application/octet-stream','X-Upload-Content-Length':String(blob.size)},body:JSON.stringify(meta)});
+  if(init.status===401){token=null;return uploadBlob(blob,name,type,parent,onProg)}
+  if(!init.ok)throw new Error('init '+init.status);
+  const loc=init.headers.get('Location');
+  return await new Promise((res,rej)=>{
+    const x=new XMLHttpRequest();x.open('PUT',loc);x.setRequestHeader('Content-Type',type||'application/octet-stream');
+    x.upload.onprogress=e=>{if(e.lengthComputable&&onProg)onProg(e.loaded/e.total)};
+    x.onload=()=>x.status>=200&&x.status<300?res(JSON.parse(x.responseText)):rej(new Error('upload '+x.status));
+    x.onerror=()=>rej(new Error('network'));x.send(blob);
+  });
+}
+
+/* ---------- UI helpers ---------- */
+function show(id,on){$(id).classList.toggle('show',on)}
+document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.sheet-bg').classList.remove('show'));
+document.querySelectorAll('.sheet-bg').forEach(s=>s.addEventListener('click',e=>{if(e.target===s)s.classList.remove('show')}));
+document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.sheet-bg.show').forEach(s=>s.classList.remove('show'))});
+document.querySelectorAll('nav [data-v]').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
+  ['vLib','vFolders'].forEach(v=>$('#'+v).hidden=v!==b.dataset.v);window.scrollTo(0,0)});
+const fOf=n=>folders.find(f=>f.name===n);
+const subsOf=n=>(fOf(n)||{subs:[]}).subs.map(s=>s.name);
+const findAdv=n=>advs.find(a=>norm(a)===norm(n));
+const where=i=>i.folder+(i.sub?' › '+i.sub:'')+(i.adv?' › '+i.adv:'');
+function fillSelect(sel,val){sel.innerHTML=folders.map(f=>`<option ${f.name===val?'selected':''}>${esc(f.name)}</option>`).join('')}
+function fillSub(sel,main,val){const subs=subsOf(main);sel.innerHTML=(main===AD_FOLDER?'':`<option value="">— ישר בתיקייה הראשית —</option>`)+subs.map(x=>`<option ${x===val?'selected':''}>${esc(x)}</option>`).join('')}
+const count=(f,sub)=>f==='הכל'?items.length:items.filter(i=>i.folder===f&&(!sub||i.sub===sub)).length;
+
+function renderChips(){
+  $('#chips').innerHTML=['הכל',...folders.map(f=>f.name)].map(f=>`<button class="chip ${f===cur?'on':''}" data-f="${esc(f)}">${esc(f)} · ${count(f)}</button>`).join('');
+  $('#chips').querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{cur=b.dataset.f;curSub='';curAdv='';render()});
+  const subs=cur==='הכל'?[]:subsOf(cur);
+  $('#subchips').innerHTML=subs.length?[['','הכל ב'+cur],...subs.map(x=>[x,x])].map(([v,l])=>`<button class="chip ${v===curSub?'on':''}" data-s="${esc(v)}">${esc(l)} · ${count(cur,v)}</button>`).join(''):'';
+  $('#subchips').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{curSub=b.dataset.s;curAdv='';render()});
+  const inSub=a=>items.filter(i=>i.folder===cur&&(!curSub||i.sub===curSub)&&(!a||(a==='__none'?!i.adv:i.adv===a))).length;
+  const noAdv=cur!=='הכל'&&isAd(cur,curSub)?inSub('__none'):0;
+  const here=[...new Set(items.filter(i=>i.folder===cur&&(!curSub||i.sub===curSub)&&i.adv).map(i=>i.adv))].sort((a,b)=>a.localeCompare(b,'he'));
+  $('#advchips').innerHTML=cur!=='הכל'&&isAd(cur,curSub)?(here.length||noAdv?[['','כל המפרסמים'],...here.map(x=>[x,'📁 '+x]),...(noAdv?[['__none','⚠ בלי מפרסם – צריך לסדר']]:[])].map(([v,l])=>`<button class="chip ${v===curAdv?'on':''}" data-a="${esc(v)}">${esc(l)} · ${inSub(v)}</button>`).join(''):'<span class="note">עוד אין כאן מפרסמים. כשמעלים לכאן, האפליקציה תשאל לאיזה מפרסם.</span>'):'';
+  $('#advchips').querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{curAdv=b.dataset.a;render()});
+  $('#flist').innerHTML=folders.map((f,fi)=>`<div class="fgroup"><button data-go="${fi}" data-sub="">${esc(f.name)} · ${count(f.name)}</button><div class="fsubs">${f.subs.map(x=>`<button class="chip" data-go="${fi}" data-sub="${esc(x.name)}">${esc(x.name)} · ${count(f.name,x.name)}</button>`).join('')}</div></div>`).join('');
+  $('#flist').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{cur=folders[+b.dataset.go].name;curSub=b.dataset.sub;curAdv='';document.querySelector('nav [data-v=vLib]').click();render()});
+  $('#advlist').innerHTML=advs.length?advs.map(x=>`<button class="chip" data-adv="${esc(x)}">📁 ${esc(x)} · ${items.filter(i=>i.adv===x).length}</button>`).join(''):'<span class="note">עוד אין מפרסמים.</span>';
+  $('#advlist').querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{cur='הכל';curSub='';curAdv='';$('#q').value=b.dataset.adv;document.querySelector('nav [data-v=vLib]').click();render()});
+  $('#advNames').innerHTML=advs.map(x=>`<option value="${esc(x)}">`).join('');
+  const pv=$('#fParent').value;$('#fParent').innerHTML=`<option value="">תיקייה ראשית חדשה</option>`+folders.map(f=>`<option ${f.name===pv?'selected':''} value="${esc(f.name)}">בתוך „${esc(f.name)}”</option>`).join('');
+}
+function thumb(i){
+  const k=kindOf(i.contentType);
+  if(i.thumb)return `<div class="thumb"><img loading="lazy" alt="" referrerpolicy="no-referrer" src="${esc(i.thumb)}" onerror="this.replaceWith(document.createTextNode('${icon[k]}'))"></div>`;
+  return `<div class="thumb">${icon[k]}</div>`;
+}
+function render(){
+  renderChips();
+  const ib=$('#inboxBar');ib.hidden=!inbox.length;ib.textContent='יש '+inbox.length+' קבצים שמחכים למיון – להתחיל לסדר';
+  const mg=$('#migrateBar');mg.hidden=!localItems.length||!loaded;mg.textContent='יש '+localItems.length+' פריטים ששמורים רק בטלפון – להעביר לדרייב';
+  const qq=norm($('#q').value);
+  let list=qq?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)&&(!curAdv||(curAdv==='__none'?!i.adv:i.adv===curAdv))));
+  if(qq)list=list.filter(i=>norm(i.name).includes(qq)||norm(i.adv).includes(qq)).sort((a,b)=>(norm(b.name)===qq)-(norm(a.name)===qq)||(norm(b.name).startsWith(qq))-(norm(a.name).startsWith(qq)));
+  else list.sort((a,b)=>(b.created||0)-(a.created||0));
+  if(!loaded){$('#grid').innerHTML='';return}
+  if(!list.length){$('#grid').innerHTML=`<div class="empty">${qq?(items.length?'לא מצאתי משהו בשם הזה. יש בספרייה '+items.length+' פריטים, נסי מילה אחרת':'הספרייה עדיין ריקה'):'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
+  $('#grid').innerHTML=list.map(i=>`<button class="item" data-id="${esc(i.id)}">${thumb(i)}<span class="meta"><b>${esc(i.name)}</b><small>${esc(where(i))} · ${icon[kindOf(i.contentType)]}</small></span></button>`).join('');
+  $('#grid').querySelectorAll('.item').forEach(b=>b.onclick=()=>openItem(b.dataset.id));
+}
+$('#q').addEventListener('input',render);
+$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){const f=$('#grid .item');if(f)openItem(f.dataset.id)}});
+$('#refresh').onclick=()=>loadDrive().catch(onErr);
+
+/* ---------- open an item ---------- */
+const blobCache=new Map();
+async function getBlob(i,onProg){
+  if(blobCache.has(i.id))return blobCache.get(i.id);
+  const t=await needToken();
+  const b=await new Promise((res,rej)=>{const x=new XMLHttpRequest();x.open('GET',`${API}/files/${i.id}?alt=media&supportsAllDrives=true`);x.setRequestHeader('Authorization','Bearer '+t);x.responseType='blob';
+    x.onprogress=e=>{if(e.lengthComputable&&onProg)onProg(e.loaded/e.total)};x.onload=()=>x.status===200?res(x.response):rej(new Error('get '+x.status));x.onerror=()=>rej(new Error('network'));x.send()});
+  blobCache.set(i.id,b);return b;
+}
+async function openItem(id){
+  const i=items.find(x=>x.id===id);if(!i)return;open=i;
+  $('#vT').textContent=i.name;$('#vMeta').textContent=where(i)+' · '+icon[kindOf(i.contentType)]+(i.size?' · '+mb(i.size):'');
+  const k=kindOf(i.contentType),body=$('#vBody'),acts=$('#vActs');body.innerHTML='';acts.innerHTML='';
+  $('#eName').value=i.name;fillSelect($('#eFolder'),i.folder);fillSub($('#eSub'),$('#eFolder').value,i.sub||'');$('#eAdv').value=i.adv||'';syncEAdv();
+  $('#del').textContent='למחוק';$('#del').dataset.sure='';
+  show('#viewSheet',true);
+  const p=document.createElement('pre');p.textContent='טוען…';body.appendChild(p);
+  const web=document.createElement('a');web.className='btn sec';web.href=i.web;web.target='_blank';web.rel='noopener';web.textContent='לפתוח ב-Google Drive';
+  try{
+    const b=await getBlob(i,f=>p.textContent='טוען… '+Math.round(f*100)+'%');
+    if(open!==i)return;
+    const u=URL.createObjectURL(b);body.innerHTML='';
+    if(k==='image')body.innerHTML=`<img alt="" src="${u}">`;
+    else if(k==='video')body.innerHTML=`<video controls playsinline src="${u}"></video>`;
+    else if(k==='pdf')body.innerHTML=`<iframe src="${u}" title="תצוגה" style="width:100%;height:60vh;border:0"></iframe>`;
+    else if(k==='text'){const t=await b.text();const pre=document.createElement('pre');pre.textContent=t;body.appendChild(pre);
+      const c=document.createElement('button');c.className='btn gold';c.textContent='להעתיק';c.onclick=async()=>{try{await navigator.clipboard.writeText(t);toast('הועתק ✓')}catch{toast('לא הצלחתי להעתיק')}};acts.appendChild(c);
+      const m=t.match(/https:\/\/\S+/);if(m){const a=document.createElement('a');a.className='btn sec';a.href=m[0];a.target='_blank';a.rel='noopener';a.textContent='לפתוח את הקישור';acts.appendChild(a)}}
+    else{const pre=document.createElement('pre');pre.textContent=i.fileName;body.appendChild(pre)}
+    if(k!=='text'){const s=document.createElement('button');s.className='btn gold';s.textContent='לשלוח / לשמור בטלפון';s.onclick=()=>shareOrSave(b,i);acts.appendChild(s)}
+  }catch(e){p.textContent='לא הצלחתי לטעון כאן. אפשר לפתוח ב-Google Drive.'}
+  acts.appendChild(web);
+}
+async function shareOrSave(blob,i){
+  const f=new File([blob],i.fileName||i.name,{type:i.contentType});
+  try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:i.name});return}}catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=i.fileName||i.name;document.body.appendChild(a);a.click();a.remove();
+}
+
+/* ---------- edit / move / delete ---------- */
+const syncEAdv=()=>$('#eAdvBox').hidden=!isAd($('#eFolder').value,$('#eSub').value);
+$('#eFolder').onchange=()=>{fillSub($('#eSub'),$('#eFolder').value,'');syncEAdv()};
+$('#eSub').onchange=syncEAdv;
+$('#eSave').onclick=async()=>{
+  if(!open)return;const name=$('#eName').value.trim(),folder=$('#eFolder').value,sub=$('#eSub').value;let adv='';
+  if(!name){toast('צריך שם');return}
+  if(items.some(i=>i.id!==open.id&&norm(i.name)===norm(name))){toast('כבר יש משהו בשם הזה');return}
+  if(isAd(folder,sub)){const a=$('#eAdv').value.trim();if(!a){toast('בפרסומים חייבים לבחור מפרסם');$('#eAdv').focus();return}adv=findAdv(a)||a}
+  $('#eSave').disabled=true;$('#eSave').textContent='שומר…';
+  try{
+    const parent=await folderId(folder,sub,adv);
+    const body={name:name+extOf(open.fileName),description:'name:'+name};
+    await api(`/files/${open.id}?supportsAllDrives=true${parent!==open.parent?`&addParents=${parent}&removeParents=${open.parent}`:''}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    toast('נשמר ✓');show('#viewSheet',false);await loadDrive();
+  }catch(e){onErr(e)}finally{$('#eSave').disabled=false;$('#eSave').textContent='לשמור שינוי'}
+};
+$('#del').onclick=async()=>{
+  const b=$('#del');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב (זה עובר לסל האשפה בדרייב)';return}
+  try{await api(`/files/${open.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});items=items.filter(x=>x!==open);toast('נמחק (אפשר לשחזר מסל האשפה בדרייב)');show('#viewSheet',false);render()}catch(e){onErr(e)}
+};
+
+/* ---------- add / sort ---------- */
+function resetAdd(){pending=null;pendingRow=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#prog').hidden=true;$('#step1').hidden=false;$('#save').disabled=false;$('#save').hidden=false;$('#save').textContent='לשמור';$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;
+  fillSelect($('#folder'),cur!=='הכל'?cur:(folders[0]||{}).name);fillSub($('#sub'),$('#folder').value,curSub);$('#adv').value=curAdv&&curAdv!=='__none'?curAdv:'';syncAdv()}
+const syncAdv=()=>{$('#advBox').hidden=!isAd($('#folder').value,$('#sub').value);$('#newAdv').hidden=true;$('#save').hidden=false};
+$('#folder').onchange=()=>{fillSub($('#sub'),$('#folder').value,'');syncAdv()};
+$('#sub').onchange=syncAdv;
+$('#navAdd').onclick=()=>{if(!loaded){toast('קודם מתחברים ל-Google');needToken().catch(()=>{});return}resetAdd();show('#addSheet',true)};
+function setFile(f){
+  if(!f)return;pending=f;$('#addErr').textContent='';$('#step1').hidden=true;
+  const k=kindOf(f.type),u=URL.createObjectURL(f);
+  const prev=k==='image'?`<img src="${u}" alt="">`:k==='video'?`<video controls playsinline preload="metadata" src="${u}#t=0.1"></video>`:k==='pdf'?`<iframe src="${u}" title="תצוגה"></iframe>`:`<pre>${icon[k]} · ${esc(f.name)}</pre>`;
+  $('#pend').innerHTML=`<div class="view big">${prev}</div><p class="note" style="margin:6px 0 0">${esc(f.name)} · ${mb(f.size)}${k==='video'?' · אפשר ללחוץ ▶ כדי לראות':''} <button class="chip" id="chg" style="margin-inline-start:6px">להחליף</button></p>`;
+  $('#chg').onclick=()=>{pending=null;$('#pend').innerHTML='';$('#step1').hidden=false;$('#file').value=''};
+  $('#name').focus();
+  const auto=k==='video'?'סרטונים':k==='image'?'תמונות':'';if(auto&&fOf(auto)&&cur==='הכל'){$('#folder').value=auto;fillSub($('#sub'),auto,'');syncAdv()}
+}
+$('#file').onchange=async e=>{const fs=[...e.target.files];if(fs.length>1){await addToInbox(fs);startSort()}else setFile(fs[0])};
+$('#paste').addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])][0];if(f){e.preventDefault();setFile(f)}});
+async function addToInbox(fs){const now=Date.now();for(const [n,f] of fs.entries()){const x={id:now.toString(36)+'-'+n+'-'+Math.random().toString(36).slice(2,6),blob:f,fileName:f.name,contentType:f.type||'application/octet-stream',size:f.size,created:now+n};try{await putKey('inbox',x)}catch{}inbox.push(x)}}
+function startSort(){if(!inbox.length){sortMode=false;show('#addSheet',false);render();return}sortMode=true;openSort(inbox[0])}
+function openSort(x){
+  resetAdd();sortCur=x;
+  if(x.blob)setFile(new File([x.blob],x.fileName||'קובץ',{type:x.contentType}));else $('#paste').value=x.text||'';
+  $('#addT').textContent='מיון: נשארו '+inbox.length+' קבצים';$('#sortActs').hidden=false;$('#sortDrop').textContent='להוציא את הקובץ הזה מהרשימה';$('#sortDrop').dataset.sure='';
+  const c=$('#chg');if(c)c.hidden=true;show('#addSheet',true);
+}
+$('#sortSkip').onclick=()=>{if(inbox.length>1)inbox.push(inbox.shift());openSort(inbox[0])};
+$('#sortDrop').onclick=async()=>{const b=$('#sortDrop');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב';return}
+  try{await delKey('inbox',sortCur.id)}catch{}inbox=inbox.filter(x=>x!==sortCur);toast('הוצא מהרשימה');startSort()};
+$('#inboxBar').onclick=()=>{if(!loaded){needToken().catch(()=>{});return}startSort()};
+document.querySelectorAll('#addSheet [data-close]').forEach(b=>b.addEventListener('click',()=>{sortMode=false;render()}));
+$('#addSheet').addEventListener('click',e=>{if(e.target===$('#addSheet')){sortMode=false;render()}});
+
+async function commit(row){
+  $('#save').disabled=true;$('#save').textContent='מעלה לדרייב…';$('#prog').hidden=false;$('#prog').textContent='מעלה… 0%';
+  try{
+    const parent=await folderId(row.folder,row.sub,row.adv);
+    const blob=row.blob||new Blob([row.text||''],{type:'text/plain;charset=utf-8'});
+    const type=row.blob?row.contentType:'text/plain';
+    const fname=row.name+(row.blob?extOf(row.fileName):'.txt');
+    const f=await uploadBlob(blob,fname,type,parent,p=>$('#prog').textContent='מעלה לדרייב… '+Math.round(p*100)+'%');
+    items.push({id:f.id,name:row.name,fileName:f.name,contentType:f.mimeType,size:+f.size||blob.size,folder:row.folder,sub:row.sub,adv:row.adv||'',created:Date.now(),thumb:f.thumbnailLink||'',web:f.webViewLink||'',parent});
+    if(row.adv&&!findAdv(row.adv)){advs.push(row.adv);advs.sort((a,b)=>a.localeCompare(b,'he'))}
+    refreshTree();
+    if(row.localId){try{await delKey('items',row.localId)}catch{}localItems=localItems.filter(x=>x.id!==row.localId)}
+    toast('נשמר בדרייב בשם „'+row.name+'”'+(row.adv?' אצל '+row.adv:'')+' ✓');
+    if(sortMode&&sortCur){try{await delKey('inbox',sortCur.id)}catch{}inbox=inbox.filter(z=>z!==sortCur);render();
+      if(inbox.length){openSort(inbox[0]);return}sortMode=false;toast('הכול מסודר ✓')}
+    show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';document.querySelector('nav [data-v=vLib]').click();render();
+  }catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#prog').hidden=true;$('#addErr').textContent=e&&String(e.message).includes('403')?'אין הרשאה לשמור בתיקייה הזאת בדרייב.':e&&e.status===403&&String(e.body).includes('storageQuota')?'נגמר המקום בדרייב.':'ההעלאה לדרייב נכשלה. בדקי שיש אינטרנט ונסי שוב.'}
+}
+$('#save').onclick=async()=>{
+  const name=$('#name').value.trim(),folder=$('#folder').value,sub=$('#sub').value,text=$('#paste').value.trim();
+  $('#addErr').textContent='';
+  if(!pending&&!text){$('#addErr').textContent='קודם בוחרים קובץ או מדביקים טקסט.';return}
+  if(!name){$('#addErr').textContent='איך לקרוא לזה? כתבי שם.';$('#name').focus();return}
+  if(items.some(i=>norm(i.name)===norm(name))){$('#addErr').textContent='כבר יש משהו בשם הזה. בחרי שם קצת אחר.';return}
+  const row={name,folder,sub,created:Date.now()};
+  if(pending)Object.assign(row,{blob:pending,contentType:pending.type||'application/octet-stream',fileName:pending.name});else row.text=text;
+  if(sortCur&&sortMode&&sortCur.localId)row.localId=sortCur.localId;
+  if(isAd(folder,sub)){
+    const a=$('#adv').value.trim();
+    if(!a){$('#addErr').textContent='כל פרסום חייב להיכנס לתיקייה של מפרסם. כתבי את שם המפרסם.';$('#adv').focus();return}
+    const ex=findAdv(a);
+    if(ex){row.adv=ex;return commit(row)}
+    pendingRow=row;$('#newAdvQ').textContent='אין עדיין תיקייה למפרסם „'+a+'”. לפתוח תיקייה חדשה?';$('#newAdvName').value=a;$('#newAdv').hidden=false;$('#save').hidden=true;$('#newAdvName').focus();return;
+  }
+  commit(row);
+};
+$('#newAdvOk').onclick=()=>{const n=$('#newAdvName').value.trim();if(!n||!pendingRow)return;pendingRow.adv=findAdv(n)||n;$('#newAdv').hidden=true;$('#save').hidden=false;const r=pendingRow;pendingRow=null;commit(r)};
+$('#newAdvNo').onclick=()=>{pendingRow=null;$('#newAdv').hidden=true;$('#save').hidden=false;$('#adv').focus()};
+$('#fSave').onclick=async()=>{
+  const n=$('#fName').value.trim(),p=$('#fParent').value;if(!n)return;
+  if(p?subsOf(p).includes(n):(fOf(n)||n==='הכל')){toast('כבר יש תיקייה כזאת');return}
+  try{await folderId(p||n,p?n:'',''); refreshTree();$('#fName').value='';render();toast('נפתחה תיקייה „'+n+'”'+(p?' בתוך „'+p+'”':''))}catch(e){onErr(e)}
+};
+
+/* ---------- move items saved on the phone (before Drive) into Drive ---------- */
+$('#migrateBar').onclick=()=>{
+  if(!localItems.length)return;
+  for(const x of localItems)if(!inbox.some(y=>y.localId===x.id))inbox.push({id:'local-'+x.id,localId:x.id,blob:x.blob,text:x.text,fileName:x.fileName,contentType:x.contentType,size:x.size,created:x.created,suggest:x});
+  startSort();
+};
+const _openSort=openSort;
+openSort=function(x){_openSort(x);if(x.suggest){const s=x.suggest;$('#name').value=s.name||'';if(fOf(s.folder)){$('#folder').value=s.folder;fillSub($('#sub'),s.folder,s.sub||'');}$('#adv').value=s.adv||'';syncAdv();$('#addT').textContent='העברה לדרייב: נשארו '+inbox.length}};
+
+function onErr(e){console.error(e);if(String(e&&e.message)==='auth')return;$('#status').textContent='משהו לא הצליח מול הדרייב. לוחצים „לרענן מהדרייב” ומנסים שוב.'}
+
+/* ---------- start ---------- */
+render();
+(async()=>{
+  try{idb=await openDB();inbox=(await getAll('inbox')).sort((a,b)=>(a.created||0)-(b.created||0));localItems=(await getAll('items')).filter(i=>i&&typeof i.name==='string')}catch{}
+  // inbox entries that came from "move to Drive" are not stored; local items are deleted after upload
+  const wait=setInterval(()=>{if(initGis())clearInterval(wait)},200);
+  try{await loadDrive()}catch(e){onErr(e)}
+  render();
+  if(location.search.includes('inbox')){history.replaceState(null,'',location.pathname);if(inbox.length)startSort()}
+})();
+}

@@ -100,13 +100,20 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
 <main>
   <section id="vLib">
     <div class="card">
+      <div id="authCard" hidden>
+        <p style="margin:0 0 4px">הספרייה שמורה ב-Google Drive. צריך להתחבר פעם אחת עם חשבון ה-Google.</p>
+        <button class="btn gold" id="loginBtn">התחברות עם Google</button>
+        <p class="note" id="authNote"></p>
+      </div>
       <h2>מה להביא?</h2>
       <input id="q" class="search" type="search" placeholder="כתבי שם… למשל: עוגת שמרים" autocomplete="off" enterkeyhint="search" aria-label="חיפוש לפי שם">
       <button class="btn gold" id="inboxBar" hidden></button>
+      <button class="btn sec" id="migrateBar" hidden></button>
       <div class="chips" id="chips"></div>
       <div class="chips sub" id="subchips"></div>
       <div class="chips sub" id="advchips"></div>
       <p id="status" class="note" role="status">טוען את הספרייה…</p>
+      <button class="chip" id="refresh" style="margin-top:8px">↻ לרענן מהדרייב</button>
     </div>
     <div class="grid" id="grid" aria-live="polite"></div>
   </section>
@@ -118,7 +125,8 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
     </div>
     <div class="card">
       <h2>תיקיות המפרסמים</h2>
-      <p class="note" style="margin-top:0">כל מפרסם מופיע גם ב„סרטוני פרסום” וגם ב„תמונות פרסום”.</p>
+      <p class="note" style="margin-top:0">כל מפרסם מופיע ברשימה אחת, גם בסרטונים וגם בתמונות ובפרסומים.</p>
+      <a class="btn sec" id="driveLink" href="https://drive.google.com/drive/folders/1wbNQCwKWjAFMYGvmqzTgHYWK2jDPR7cz" target="_blank" rel="noopener">לפתוח את התיקייה ב-Google Drive</a>
       <div class="fsubs" id="advlist" style="margin-top:8px"></div>
     </div>
     <div class="card">
@@ -158,7 +166,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
       <input id="adv" list="advNames" placeholder="למשל: אוסם" autocomplete="off">
       <datalist id="advNames"></datalist>
     </div>
-    <div id="newAdv" class="pending" style="display:block" hidden>
+    <div id="newAdv" class="pending" style="flex-direction:column;align-items:stretch" hidden>
       <b id="newAdvQ"></b>
       <label for="newAdvName">איך לקרוא לתיקייה? (כדי שתזכרי אחר כך)</label>
       <input id="newAdvName" autocomplete="off">
@@ -166,6 +174,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
       <button class="btn sec" id="newAdvNo">לא, לתקן את השם</button>
     </div>
     <p id="addErr" class="err" role="alert"></p>
+    <div id="prog" class="note" hidden style="font-weight:700;color:var(--p6)"></div>
     <button class="btn gold" id="save">לשמור</button>
     <div id="sortActs" hidden>
       <button class="btn sec" id="sortSkip">לדלג – נחזור אליו בסוף</button>
@@ -193,219 +202,8 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
 </div>
 <div class="toast" id="toast" role="status"></div>
 
-<script>
-{
-const $=s=>document.querySelector(s);
-const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const DEF=[
- {name:'מתכונים',subs:['עוגות ומאפים','תבשילים ומנות עיקריות','סלטים','קינוחים','שבת וחג']},
- {name:'סרטונים',subs:['סרטוני חיזוק','סרטוני פרסום','סרטוני נחמית']},
- {name:'תמונות',subs:['תמונות משפחה','תמונות עסק','תמונות מודעות']},
- {name:'פרסומים',subs:['השבת אבידה','שידוכים','יד שנייה','תמונות פרסום']}];
-let inbox=[],sortMode=false,sortCur=null,idb=null,items=[],folders=JSON.parse(JSON.stringify(DEF)),cur='הכל',curSub='',curAdv='',advs=[],pending=null,open=null,pendingRow=null;
-const AD_SUBS=['סרטוני פרסום','תמונות פרסום'];
-const AD_FOLDER='פרסומים';
-const isAd=(folder,sub)=>folder===AD_FOLDER||AD_SUBS.includes(sub);
-const findAdv=n=>advs.find(a=>norm(a)===norm(n));
-const saveAdvs=()=>tx('meta','readwrite',s=>s.put(advs,'advertisers'));
-const fOf=n=>folders.find(f=>f.name===n);
-const subsOf=n=>(fOf(n)||{subs:[]}).subs;
-const urls=new Map();
-const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2200)};
-const kindOf=ct=>!ct?'text':ct.startsWith('image/')?'image':ct.startsWith('video/')?'video':ct==='application/pdf'?'pdf':'file';
-const icon={image:'תמונה',video:'סרטון',pdf:'PDF',file:'קובץ',text:'טקסט'};
-const norm=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
-const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,8);
-const urlOf=i=>{if(!i.blob)return'';if(!urls.has(i.id))urls.set(i.id,URL.createObjectURL(i.blob));return urls.get(i.id)};
-
-/* ---- storage on this device (IndexedDB), like the other Nechami apps ---- */
-function openDB(){return new Promise((res,rej)=>{const r=indexedDB.open('nechami-sifriya',2);r.onupgradeneeded=()=>{const d=r.result;for(const s of ['items','inbox'])if(!d.objectStoreNames.contains(s))d.createObjectStore(s,{keyPath:'id'});if(!d.objectStoreNames.contains('meta'))d.createObjectStore('meta')};r.onsuccess=()=>{const d=r.result;d.onversionchange=()=>d.close();res(d)};r.onerror=()=>rej(r.error)})}
-const allInbox=()=>tx('inbox','readonly',s=>s.getAll());
-const delInbox=id=>tx('inbox','readwrite',s=>s.delete(id));
-const putInbox=x=>tx('inbox','readwrite',s=>s.put(x));
-const tx=(st,mode,fn)=>new Promise((res,rej)=>{const t=idb.transaction(st,mode);const out=fn(t.objectStore(st));t.oncomplete=()=>res(out&&out.result!==undefined?out.result:out);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
-const putItem=i=>tx('items','readwrite',s=>s.put(i));
-const delItem=id=>tx('items','readwrite',s=>s.delete(id));
-const allItems=()=>tx('items','readonly',s=>s.getAll());
-const saveFolders=()=>tx('meta','readwrite',s=>s.put(folders,'tree'));
-const loadMeta=k=>tx('meta','readonly',s=>s.get(k));
-
-function show(id,on){$(id).classList.toggle('show',on)}
-document.querySelectorAll('[data-close]').forEach(b=>b.onclick=()=>b.closest('.sheet-bg').classList.remove('show'));
-document.querySelectorAll('.sheet-bg').forEach(s=>s.addEventListener('click',e=>{if(e.target===s)s.classList.remove('show')}));
-document.addEventListener('keydown',e=>{if(e.key==='Escape')document.querySelectorAll('.sheet-bg.show').forEach(s=>s.classList.remove('show'))});
-document.querySelectorAll('nav [data-v]').forEach(b=>b.onclick=()=>{
-  document.querySelectorAll('nav button').forEach(x=>x.classList.toggle('on',x===b));
-  ['vLib','vFolders'].forEach(v=>$('#'+v).hidden=v!==b.dataset.v);window.scrollTo(0,0)});
-
-function fillSelect(sel,val){sel.innerHTML=folders.map(f=>`<option ${f.name===val?'selected':''}>${esc(f.name)}</option>`).join('')}
-function fillSub(sel,main,val){const subs=subsOf(main);sel.innerHTML=`<option value="">— ישר בתיקייה הראשית —</option>`+subs.map(x=>`<option ${x===val?'selected':''}>${esc(x)}</option>`).join('')}
-const count=(f,sub)=>f==='הכל'?items.length:items.filter(i=>i.folder===f&&(!sub||i.sub===sub)).length;
-const where=i=>i.folder+(i.sub?' › '+i.sub:'')+(i.adv?' › '+i.adv:'');
-function renderChips(){
-  $('#chips').innerHTML=['הכל',...folders.map(f=>f.name)].map(f=>`<button class="chip ${f===cur?'on':''}" data-f="${esc(f)}">${esc(f)} · ${count(f)}</button>`).join('');
-  $('#chips').querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{cur=b.dataset.f;curSub='';curAdv='';render()});
-  const subs=cur==='הכל'?[]:subsOf(cur);
-  $('#subchips').innerHTML=subs.length?[['','הכל ב'+cur],...subs.map(x=>[x,x])].map(([v,l])=>`<button class="chip ${v===curSub?'on':''}" data-s="${esc(v)}">${esc(l)} · ${count(cur,v)}</button>`).join(''):'';
-  $('#subchips').querySelectorAll('[data-s]').forEach(b=>b.onclick=()=>{curSub=b.dataset.s;curAdv='';render()});
-  const inSub=a=>items.filter(i=>i.folder===cur&&(!curSub||i.sub===curSub)&&(!a||(a==='__none'?!i.adv:i.adv===a))).length;
-  const noAdv=inSub('__none');
-  $('#advchips').innerHTML=cur!=='הכל'&&isAd(cur,curSub)?(advs.length?[['','כל המפרסמים'],...advs.map(x=>[x,'📁 '+x]),...(noAdv?[['__none','⚠ בלי מפרסם – צריך לסדר']]:[])].map(([v,l])=>`<button class="chip ${v===curAdv?'on':''}" data-a="${esc(v)}">${esc(l)} · ${inSub(v)}</button>`).join(''):'<span class="note">עוד אין מפרסמים. כשמעלים לכאן, האפליקציה תשאל לאיזה מפרסם.</span>'):'';
-  $('#advchips').querySelectorAll('[data-a]').forEach(b=>b.onclick=()=>{curAdv=b.dataset.a;render()});
-  $('#advlist').innerHTML=advs.length?advs.map(x=>`<button class="chip" data-adv="${esc(x)}">📁 ${esc(x)} · ${items.filter(i=>i.adv===x).length}</button>`).join(''):'<span class="note">עוד אין מפרסמים.</span>';
-  $('#advlist').querySelectorAll('[data-adv]').forEach(b=>b.onclick=()=>{cur='הכל';curSub='';curAdv='';$('#q').value=b.dataset.adv;document.querySelector('nav [data-v=vLib]').click();render()});
-  $('#advNames').innerHTML=advs.map(x=>`<option value="${esc(x)}">`).join('');
-  $('#flist').innerHTML=folders.map((f,fi)=>`<div class="fgroup"><button data-go="${fi}" data-sub="">${esc(f.name)} · ${count(f.name)}</button><div class="fsubs">${f.subs.map(x=>`<button class="chip" data-go="${fi}" data-sub="${esc(x)}">${esc(x)} · ${count(f.name,x)}</button>`).join('')}</div></div>`).join('');
-  $('#flist').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>{cur=folders[+b.dataset.go].name;curSub=b.dataset.sub;curAdv='';document.querySelector('nav [data-v=vLib]').click();render()});
-  const pv=$('#fParent').value;$('#fParent').innerHTML=`<option value="">תיקייה ראשית חדשה</option>`+folders.map(f=>`<option ${f.name===pv?'selected':''} value="${esc(f.name)}">בתוך „${esc(f.name)}”</option>`).join('');
-}
-function thumb(i){
-  const k=kindOf(i.contentType),u=esc(urlOf(i));
-  if(k==='image')return `<div class="thumb"><img loading="lazy" alt="" src="${u}"></div>`;
-  if(k==='video')return `<div class="thumb"><video muted preload="metadata" playsinline src="${u}#t=0.5"></video></div>`;
-  if(k==='text')return `<div class="thumb txt">${esc(String(i.text||'').slice(0,160))}</div>`;
-  return `<div class="thumb">${icon[k]}</div>`;
-}
-function render(){
-  renderChips();
-  const ib=$('#inboxBar');ib.hidden=!inbox.length;ib.textContent='יש '+inbox.length+' קבצים שמחכים למיון – להתחיל לסדר';
-  const q=norm($('#q').value);
-  let list=q?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)&&(!curAdv||(curAdv==='__none'?!i.adv:i.adv===curAdv))));
-  if(q)list=list.filter(i=>norm(i.name).includes(q)||norm(i.adv).includes(q)).sort((a,b)=>(norm(b.name)===q)-(norm(a.name)===q)||(norm(b.name).startsWith(q))-(norm(a.name).startsWith(q)));
-  else list.sort((a,b)=>(b.created||0)-(a.created||0));
-  if(!list.length){$('#grid').innerHTML=`<div class="empty">${q?(items.length?'לא מצאתי משהו בשם הזה. יש בספרייה '+items.length+' פריטים, נסי מילה אחרת':'הספרייה עדיין ריקה במכשיר הזה'):'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
-  $('#grid').innerHTML=list.map(i=>`<button class="item" data-id="${esc(i.id)}">${thumb(i)}<span class="meta"><b>${esc(i.name)}</b><small>${esc(where(i))} · ${icon[kindOf(i.contentType)]}</small></span></button>`).join('');
-  $('#grid').querySelectorAll('.item').forEach(b=>b.onclick=()=>openItem(b.dataset.id));
-}
-$('#q').addEventListener('input',render);
-$('#q').addEventListener('keydown',e=>{if(e.key==='Enter'){const f=$('#grid .item');if(f)openItem(f.dataset.id)}});
-
-async function shareOrSave(i){
-  const f=new File([i.blob],i.fileName||i.name,{type:i.contentType});
-  try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f],title:i.name});return}}catch(e){if(e.name==='AbortError')return}
-  const a=document.createElement('a');a.href=urlOf(i);a.download=i.fileName||i.name;document.body.appendChild(a);a.click();a.remove();
-}
-function openItem(id){
-  const i=items.find(x=>x.id===id);if(!i)return;open=i;
-  $('#vT').textContent=i.name;$('#vMeta').textContent=where(i)+' · '+icon[kindOf(i.contentType)];
-  const k=kindOf(i.contentType),u=urlOf(i),body=$('#vBody'),acts=$('#vActs');body.innerHTML='';acts.innerHTML='';
-  if(k==='image')body.innerHTML=`<img alt="" src="${esc(u)}">`;
-  else if(k==='video')body.innerHTML=`<video controls playsinline src="${esc(u)}"></video>`;
-  else{const p=document.createElement('pre');p.textContent=k==='text'?(i.text||''):(i.fileName||'קובץ');body.appendChild(p)}
-  if(k==='text'){
-    const c=document.createElement('button');c.className='btn gold';c.textContent='להעתיק';
-    c.onclick=async()=>{try{await navigator.clipboard.writeText(i.text||'');toast('הועתק ✓')}catch{toast('לא הצלחתי להעתיק. אפשר לסמן ולהעתיק ידנית')}};acts.appendChild(c);
-    const m=String(i.text||'').match(/https:\/\/\S+/);
-    if(m){const a=document.createElement('a');a.className='btn sec';a.href=m[0];a.target='_blank';a.rel='noopener';a.textContent='לפתוח את הקישור';acts.appendChild(a)}
-  }else{
-    const s=document.createElement('button');s.className='btn gold';s.textContent='לשלוח / לשמור בטלפון';s.onclick=()=>shareOrSave(i);acts.appendChild(s);
-    if(k==='pdf'||k==='file'){const a=document.createElement('a');a.className='btn sec';a.href=u;a.target='_blank';a.rel='noopener';a.textContent='לפתוח';acts.appendChild(a)}
-  }
-  $('#eName').value=i.name;fillSelect($('#eFolder'),i.folder);fillSub($('#eSub'),$('#eFolder').value,i.sub||'');$('#eAdv').value=i.adv||'';$('#eAdvBox').hidden=!isAd($('#eFolder').value,$('#eSub').value);$('#del').textContent='למחוק';$('#del').dataset.sure='';
-  show('#viewSheet',true);
-}
-$('#eSave').onclick=async()=>{
-  if(!open)return;const name=$('#eName').value.trim(),folder=$('#eFolder').value,sub=$('#eSub').value;let adv='';
-  if(isAd(folder,sub)){const a=$('#eAdv').value.trim();if(!a){toast('בפרסומים חייבים לבחור מפרסם');$('#eAdv').focus();return}let ex=findAdv(a);if(!ex){advs.push(a);advs.sort((x,y)=>x.localeCompare(y,'he'));try{await saveAdvs()}catch{}ex=a;toast('נפתחה תיקייה למפרסם „'+a+'”')}adv=ex}if(!name){toast('צריך שם');return}
-  if(items.some(i=>i.id!==open.id&&norm(i.name)===norm(name))){toast('כבר יש משהו בשם הזה');return}
-  try{Object.assign(open,{name,folder,sub,adv});await putItem(open);toast('נשמר ✓');show('#viewSheet',false);render()}catch{toast('השמירה נכשלה')}
-};
-$('#del').onclick=async()=>{
-  const b=$('#del');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב למחיקה';return}
-  try{await delItem(open.id);if(urls.has(open.id)){URL.revokeObjectURL(urls.get(open.id));urls.delete(open.id)}items=items.filter(x=>x!==open);toast('נמחק');show('#viewSheet',false);render()}catch{toast('המחיקה נכשלה')}
-};
-
-function resetAdd(){pending=null;$('#paste').value='';$('#name').value='';$('#file').value='';$('#pend').innerHTML='';$('#addErr').textContent='';$('#step1').hidden=false;$('#save').disabled=false;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;$('#save').textContent='לשמור';fillSelect($('#folder'),cur!=='הכל'?cur:folders[0].name);fillSub($('#sub'),$('#folder').value,curSub);$('#adv').value=curAdv;pendingRow=null;syncAdv()}
-$('#folder').onchange=()=>{fillSub($('#sub'),$('#folder').value,'');syncAdv()};
-const syncEAdv=()=>$('#eAdvBox').hidden=!isAd($('#eFolder').value,$('#eSub').value);
-$('#eFolder').onchange=()=>{fillSub($('#eSub'),$('#eFolder').value,'');syncEAdv()};
-$('#eSub').onchange=syncEAdv;
-const syncAdv=()=>{$('#advBox').hidden=!isAd($('#folder').value,$('#sub').value);$('#newAdv').hidden=true;$('#save').hidden=false};
-$('#sub').onchange=syncAdv;
-$('#navAdd').onclick=()=>{resetAdd();show('#addSheet',true)};
-function setFile(f){
-  if(!f)return;pending=f;$('#addErr').textContent='';$('#step1').hidden=true;
-  const k=kindOf(f.type),u=URL.createObjectURL(f);
-  const prev=k==='image'?`<img src="${u}" alt="">`:k==='video'?`<video controls playsinline preload="metadata" src="${u}#t=0.1"></video>`:k==='pdf'?`<iframe src="${u}" title="תצוגה"></iframe>`:`<pre>${icon[k]} · ${esc(f.name)}</pre>`;
-  $('#pend').innerHTML=`<div class="view big">${prev}</div><p class="note" style="margin:6px 0 0">${esc(f.name)} · ${(f.size/1048576).toFixed(1)}MB${k==='video'?' · אפשר ללחוץ ▶ כדי לראות':''} <button class="chip" id="chg" style="margin-inline-start:6px">להחליף</button></p>`;
-  $('#chg').onclick=()=>{pending=null;$('#pend').innerHTML='';$('#step1').hidden=false;$('#file').value=''};
-  $('#name').focus();
-  const auto=k==='video'?'סרטונים':k==='image'?'תמונות':'';if(auto&&fOf(auto)&&cur==='הכל'){$('#folder').value=auto;fillSub($('#sub'),auto,'');syncAdv()}
-}
-$('#file').onchange=async e=>{const fs=[...e.target.files];if(fs.length>1){await addToInbox(fs);startSort()}else setFile(fs[0])};
-async function addToInbox(fs){const now=Date.now();for(const [n,f] of fs.entries()){const x={id:now.toString(36)+'-'+n+'-'+Math.random().toString(36).slice(2,6),blob:f,fileName:f.name,contentType:f.type||'application/octet-stream',size:f.size,created:now+n};try{await putInbox(x)}catch{}inbox.push(x)}}
-function startSort(){if(!inbox.length){sortMode=false;show('#addSheet',false);render();return}sortMode=true;openSort(inbox[0])}
-function openSort(x){
-  resetAdd();sortCur=x;
-  if(x.blob)setFile(new File([x.blob],x.fileName||'קובץ',{type:x.contentType}));else{$('#paste').value=x.text||''}
-  $('#addT').textContent='מיון: נשארו '+inbox.length+' קבצים';$('#sortActs').hidden=false;$('#sortDrop').textContent='להוציא את הקובץ הזה מהרשימה';$('#sortDrop').dataset.sure='';
-  const c=$('#chg');if(c)c.hidden=true;
-  show('#addSheet',true);
-}
-$('#sortSkip').onclick=()=>{if(inbox.length>1){inbox.push(inbox.shift())}openSort(inbox[0])};
-$('#sortDrop').onclick=async()=>{const b=$('#sortDrop');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב';return}
-  try{await delInbox(sortCur.id)}catch{}inbox=inbox.filter(x=>x!==sortCur);toast('הוצא מהרשימה');startSort()};
-$('#inboxBar').onclick=startSort;
-document.querySelectorAll('#addSheet [data-close]').forEach(b=>b.addEventListener('click',()=>{sortMode=false;render()}));
-$('#addSheet').addEventListener('click',e=>{if(e.target===$('#addSheet')){sortMode=false;render()}});
-$('#paste').addEventListener('paste',e=>{const f=[...(e.clipboardData?.files||[])][0];if(f){e.preventDefault();setFile(f)}});
-async function commit(row){
-  $('#save').disabled=true;$('#save').textContent='שומר…';
-  if(sortMode&&sortCur){try{await putItem(row);items.push(row);try{await delInbox(sortCur.id)}catch{}inbox=inbox.filter(z=>z!==sortCur);toast('נשמר בשם „'+row.name+'”'+(row.adv?' אצל '+row.adv:'')+' ✓');render();
-    if(inbox.length)openSort(inbox[0]);else{sortMode=false;show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';render();toast('הכול מסודר ✓')}}
-    catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#addErr').textContent=e&&e.name==='QuotaExceededError'?'אין מספיק מקום בטלפון. צריך למחוק משהו.':'השמירה נכשלה, נסי שוב.'}return}
-  try{await putItem(row);items.push(row);show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';document.querySelector('nav [data-v=vLib]').click();toast('נשמר בשם „'+row.name+'”'+(row.adv?' אצל '+row.adv:'')+' ✓');render()}
-  catch(e){$('#save').disabled=false;$('#save').textContent='לשמור';$('#addErr').textContent=e&&e.name==='QuotaExceededError'?'אין מספיק מקום בטלפון. צריך למחוק משהו.':'השמירה נכשלה, נסי שוב.'}
-}
-$('#save').onclick=async()=>{
-  const name=$('#name').value.trim(),folder=$('#folder').value,sub=$('#sub').value,text=$('#paste').value.trim();
-  $('#addErr').textContent='';
-  if(!pending&&!text){$('#addErr').textContent='קודם בוחרים קובץ או מדביקים טקסט.';return}
-  if(!name){$('#addErr').textContent='איך לקרוא לזה? כתבי שם.';$('#name').focus();return}
-  if(items.some(i=>norm(i.name)===norm(name))){$('#addErr').textContent='כבר יש משהו בשם הזה. בחרי שם קצת אחר.';return}
-  if(!idb){$('#addErr').textContent='האחסון בטלפון לא זמין. נסי לפתוח שוב את האפליקציה.';return}
-  const row={id:uid(),name,folder,sub,created:Date.now()};
-  if(pending)Object.assign(row,{blob:pending,contentType:pending.type||'application/octet-stream',fileName:pending.name,size:pending.size});else row.text=text;
-  if(isAd(folder,sub)){
-    const a=$('#adv').value.trim();
-    if(!a){$('#addErr').textContent='כל פרסום חייב להיכנס לתיקייה של מפרסם. כתבי את שם המפרסם.';$('#adv').focus();return}
-    const ex=findAdv(a);
-    if(ex){row.adv=ex;return commit(row)}
-    pendingRow=row;$('#newAdvQ').textContent='אין עדיין תיקייה למפרסם „'+a+'”. לפתוח תיקייה חדשה?';$('#newAdvName').value=a;$('#newAdv').hidden=false;$('#save').hidden=true;$('#newAdvName').focus();return;
-  }
-  commit(row);
-};
-$('#newAdvOk').onclick=async()=>{
-  const n=$('#newAdvName').value.trim();if(!n||!pendingRow)return;
-  const ex=findAdv(n);if(!ex){advs.push(n);advs.sort((x,y)=>x.localeCompare(y,'he'));try{await saveAdvs()}catch{}}
-  pendingRow.adv=ex||n;$('#newAdv').hidden=true;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;const r=pendingRow;pendingRow=null;commit(r);
-};
-$('#newAdvNo').onclick=()=>{pendingRow=null;$('#newAdv').hidden=true;$('#save').hidden=false;$('#addT').textContent='העלאה לספרייה';$('#sortActs').hidden=true;$('#adv').focus()};
-$('#fSave').onclick=async()=>{
-  const n=$('#fName').value.trim(),p=$('#fParent').value;if(!n)return;
-  if(p){const f=fOf(p);if(f.subs.includes(n)){toast('כבר יש תיקייה כזאת');return}f.subs.push(n)}
-  else{if(fOf(n)||n==='הכל'){toast('כבר יש תיקייה כזאת');return}folders.push({name:n,subs:[]})}
-  try{await saveFolders()}catch{}$('#fName').value='';render();toast('נפתחה תיקייה „'+n+'”'+(p?' בתוך „'+p+'”':''));
-};
-
-render();
-(async()=>{
-  try{
-    idb=await openDB();
-    const t=await loadMeta('tree');
-    if(Array.isArray(t)&&t.length&&typeof t[0]==='object')folders=t;
-    else{const old=await loadMeta('folders');if(Array.isArray(old))old.forEach(n=>{if(typeof n==='string'&&!fOf(n))folders.push({name:n,subs:[]})})}
-    const av=await loadMeta('advertisers');if(Array.isArray(av))advs=av.filter(v=>typeof v==='string');
-    try{inbox=(await allInbox()).sort((p,q)=>(p.created||0)-(q.created||0))}catch{}
-    items=(await allItems()).filter(i=>i&&typeof i.name==='string');
-    try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch{}
-    $('#status').textContent='';
-  }catch{$('#status').textContent='לא הצלחתי לפתוח את האחסון בטלפון.'}
-  render();
-  if(location.search.includes('inbox')){history.replaceState(null,'',location.pathname);if(inbox.length)startSort()}
-})();
-}
-</script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+<script src="app.js"></script>
 <script>if('serviceWorker' in navigator){addEventListener('load',()=>navigator.serviceWorker.register('sw.js',{scope:'./'}).catch(()=>{}))}</script>
 </body>
 </html>
