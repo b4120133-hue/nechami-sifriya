@@ -208,6 +208,20 @@ async function getBlob(i,onProg){
     x.onprogress=e=>{if(e.lengthComputable&&onProg)onProg(e.loaded/e.total)};x.onload=()=>x.status===200?res(x.response):rej(new Error('get '+x.status));x.onerror=()=>rej(new Error('network'));x.send()});
   blobCache.set(i.id,b);return b;
 }
+/* ---------- publish ONE chosen file to the community app (it shows the Drive folder COMM) ---------- */
+const COMM='1qnCXjFYIQvPVEcZEgAC8ESFpVch-Lo8l';
+let PUB={};try{PUB=JSON.parse(localStorage.getItem('commPub')||'{}')}catch{}
+function pubBtn(i){const b=document.createElement('button');b.className='btn sec';
+  if(PUB[i.id]){b.textContent='✓ פורסם בקהילה';b.disabled=true;return b}
+  b.textContent='📤 לפרסם בקהילה';
+  b.onclick=async()=>{if(b.disabled)return;b.disabled=true;b.textContent='מפרסם…';
+    try{const nm=i.fileName||i.name;const qq=`'${COMM}' in parents and name='${nm.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`;
+      const ex=await(await api(`/files?q=${encodeURIComponent(qq)}&fields=files(id)&supportsAllDrives=true`)).json();
+      if(!(ex.files&&ex.files.length))await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[COMM]})});
+      PUB[i.id]=Date.now();try{localStorage.setItem('commPub',JSON.stringify(PUB))}catch{}
+      b.textContent='✓ פורסם בקהילה';toast('פורסם – מופיע עכשיו באפליקציה של הקהילה ✓')}
+    catch(e){b.disabled=false;b.textContent='📤 לפרסם בקהילה';toast('לא הצליח לפרסם. מנסים שוב.')}};
+  return b}
 async function openItem(id){
   const i=items.find(x=>x.id===id);if(!i)return;open=i;
   $('#vT').textContent=i.name;$('#vMeta').textContent=where(i)+' · '+icon[kindOf(i.contentType)]+(i.size?' · '+mb(i.size):'');
@@ -231,6 +245,7 @@ async function openItem(id){
     if(k!=='text'){const s=document.createElement('button');s.className='btn gold';s.textContent='לשלוח / לשמור בטלפון';s.onclick=()=>shareOrSave(b,i);acts.appendChild(s)}
   }catch(e){p.textContent='לא הצלחתי לטעון כאן. אפשר לפתוח ב-Google Drive.'}
   acts.appendChild(web);
+  if(/^(video|image)\//.test(i.contentType||''))acts.appendChild(pubBtn(i));
 }
 async function shareOrSave(blob,i){
   const f=new File([blob],i.fileName||i.name,{type:i.contentType});
