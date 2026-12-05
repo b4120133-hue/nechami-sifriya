@@ -208,20 +208,43 @@ async function getBlob(i,onProg){
     x.onprogress=e=>{if(e.lengthComputable&&onProg)onProg(e.loaded/e.total)};x.onload=()=>x.status===200?res(x.response):rej(new Error('get '+x.status));x.onerror=()=>rej(new Error('network'));x.send()});
   blobCache.set(i.id,b);return b;
 }
-/* ---------- publish ONE chosen file to the community app (it shows the Drive folder COMM) ---------- */
-const COMM='1qnCXjFYIQvPVEcZEgAC8ESFpVch-Lo8l';
+/* ---------- publish ONE chosen file to the community app – into the right section ---------- */
+/* ===== community sections: each one is a public Drive folder the community app shows (shared by studio, library, admin) ===== */
+var NMSEC=[
+ ["1.1.1","🍲 מתכונים","1R98BMp4Rz2LX_Ukc6X_YmXB-sjLdM1Zw",/מתכונ|מתכון|עוג|מאפ|תבשיל|סלט|קינוח|בישול|אפיי|recipe/i],
+ ["1.1.2","🏠 טיפים לבית","1AlB-GVJi-6AAMqS6EXJ_Xf-9HH_INX1i",/טיפ|ניקיון|סדר|חיסכון|לבית/i],
+ ["1.1.3","💍 שידוכים","1CKLImOXnRidncl9oX5KEX_BRtCgQkbYU",/שידוכ/i],
+ ["1.1.4","🔎 השבת אבידה","1qan4DjgIfmmk6DouwaOTgs-1K-wOicjr",/אבידה|אבדה|נמצא/i],
+ ["1.1.5","💼 מחפשים עובדים ועבודה","1mKTwwB0GfChOOUZ13AkvbTKrWWV9DrUM",/עבודה|עובד|דרוש/i],
+ ["1.1.6","🎁 מסירות יד 2","1ssZ0iWjMgjejIXKbHcCoFfNrsmFr9eXG",/מסיר|למסירה|בחינם|יד שנ/i],
+ ["1.1.7","🏷️ מכירות יד 2","1qNvs_WAfC8W476exRZaOwr6cP8EkmIjj",/מכיר|למכירה/i],
+ ["1.1.8","🎟️ קופונים","1PTIW4PM66L6TS_AEpVF_ysqB6Ka8RTUp",/קופון|הנחה/i],
+ ["1.1.10","💪 סרטוני חיזוק","1vDSPe87nJEnimUlRII4RPPws6dCQAxJy",/חיזוק|אמונה|בוקר טוב|לילה טוב|משפט חכם|שבת שלום|תהילים/i],
+ ["1.1.11","👩 נחמית","1qnCXjFYIQvPVEcZEgAC8ESFpVch-Lo8l",/נחמית|nm_|nechamit/i],
+ ["1.1.12","🧩 חידות","18oi11zowFpcj6AXOomC-zQ3bY-wZu2vn",/חיד/i],
+ ["1.1.13","🎉 הגרלות","1Gt_0vMeI0NIueEX-WFA4ZxMJdUddZbnP",/הגרל/i],
+ ["1.1.14","📣 פרסומים והמלצות","1c24X_hRsd17hqB_TdpSqKQTv2ITZblH0",/פרסו|פירסו|פרסומ|המלצ|מודע|מפרסם|עסק/i]];
+/* best section for a thing, from its name and its library folder path ("" if not sure) */
+function nmSecGuess(text){ text=String(text||""); if (/נחמית|nm_|nechamit/i.test(text)&&!/מתכון|מתכונ/.test(text)) return "1.1.11"; for (var i=0;i<NMSEC.length;i++) if (NMSEC[i][3].test(text)) return NMSEC[i][0]; return ""; }
+function nmSecSelect(guess){ var s=document.createElement("select"); s.setAttribute("aria-label","לאיזה מדור בקהילה");
+  var o0=document.createElement("option"); o0.value=""; o0.textContent="— לבחור מדור —"; o0.disabled=true; if (!guess) o0.selected=true; s.appendChild(o0);
+  NMSEC.forEach(function(x){ var o=document.createElement("option"); o.value=x[0]; o.textContent=x[0]+" "+x[1]; if (x[0]===guess) o.selected=true; s.appendChild(o); }); return s; }
+function nmSecFolder(key){ for (var i=0;i<NMSEC.length;i++) if (NMSEC[i][0]===key) return NMSEC[i][2]; return ""; }
+function nmSecName(key){ for (var i=0;i<NMSEC.length;i++) if (NMSEC[i][0]===key) return NMSEC[i][1]; return key; }
+
 let PUB={};try{PUB=JSON.parse(localStorage.getItem('commPub')||'{}')}catch{}
-function pubBtn(i){const b=document.createElement('button');b.className='btn sec';
-  if(PUB[i.id]){b.textContent='✓ פורסם בקהילה';b.disabled=true;return b}
-  b.textContent='📤 לפרסם בקהילה';
-  b.onclick=async()=>{if(b.disabled)return;b.disabled=true;b.textContent='מפרסם…';
-    try{const nm=i.fileName||i.name;const qq=`'${COMM}' in parents and name='${nm.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`;
-      const ex=await(await api(`/files?q=${encodeURIComponent(qq)}&fields=files(id)&supportsAllDrives=true`)).json();
-      if(!(ex.files&&ex.files.length))await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[COMM]})});
-      PUB[i.id]=Date.now();try{localStorage.setItem('commPub',JSON.stringify(PUB))}catch{}
-      b.textContent='✓ פורסם בקהילה';toast('פורסם – מופיע עכשיו באפליקציה של הקהילה ✓')}
-    catch(e){b.disabled=false;b.textContent='📤 לפרסם בקהילה';toast('לא הצליח לפרסם. מנסים שוב.')}};
-  return b}
+function pubBtn(i){const w=document.createElement('div');w.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
+  if(PUB[i.id]){w.innerHTML='<span class="note">✓ פורסם בקהילה'+(typeof PUB[i.id]==='string'?' ב'+nmSecName(PUB[i.id]):'')+'</span>';return w}
+  const b=document.createElement('button');b.className='btn sec';b.textContent='📤 לפרסם בקהילה';w.appendChild(b);
+  b.onclick=()=>{b.remove();const sel=nmSecSelect(nmSecGuess(where(i)+' '+i.name)),ok=document.createElement('button');ok.className='btn gold';ok.textContent='✓ לפרסם במדור הזה';w.append(sel,ok);
+    ok.onclick=async()=>{if(!sel.value){toast('בוחרים מדור');sel.focus();return}ok.disabled=true;ok.textContent='מפרסם…';const fo=nmSecFolder(sel.value);
+      try{const nm=i.fileName||i.name;const qq=`'${fo}' in parents and name='${nm.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`;
+        const ex=await(await api(`/files?q=${encodeURIComponent(qq)}&fields=files(id)&supportsAllDrives=true`)).json();
+        if(!(ex.files&&ex.files.length))await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[fo]})});
+        PUB[i.id]=sel.value;try{localStorage.setItem('commPub',JSON.stringify(PUB))}catch{}
+        w.innerHTML='<span class="note">✓ פורסם בקהילה ב'+nmSecName(sel.value)+'</span>';toast('פורסם ✓')}
+      catch(e){ok.disabled=false;ok.textContent='✓ לפרסם במדור הזה';toast('לא הצליח לפרסם. מנסים שוב.')}}};
+  return w}
 async function openItem(id){
   const i=items.find(x=>x.id===id);if(!i)return;open=i;
   $('#vT').textContent=i.name;$('#vMeta').textContent=where(i)+' · '+icon[kindOf(i.contentType)]+(i.size?' · '+mb(i.size):'');
