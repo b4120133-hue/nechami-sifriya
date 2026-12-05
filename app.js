@@ -153,7 +153,10 @@ const subsOf=n=>(fOf(n)||{subs:[]}).subs.map(s=>s.name);
 const findAdv=n=>advs.find(a=>norm(a)===norm(n));
 const where=i=>i.folder+(i.sub?' › '+i.sub:'')+(i.adv?' › '+i.adv:'');
 function fillSelect(sel,val){sel.innerHTML=folders.map(f=>`<option ${f.name===val?'selected':''}>${esc(f.name)}</option>`).join('')}
-function fillSub(sel,main,val){const subs=subsOf(main);sel.innerHTML=(main===AD_FOLDER?'':`<option value="">— ישר בתיקייה הראשית —</option>`)+subs.map(x=>`<option ${x===val?'selected':''}>${esc(x)}</option>`).join('')}
+/* a file may never stay loose in a main folder that has sub-folders: she must pick one */
+const needSub=(folder,sub)=>subsOf(folder).length>0&&!sub;
+const needSubMsg=folder=>'צריך לבחור לאיזו תיקייה בתוך „'+folder+'” זה נכנס ('+subsOf(folder).slice(0,3).join(' / ')+'…).';
+function fillSub(sel,main,val){const subs=subsOf(main);sel.innerHTML=(subs.length?`<option value="" disabled ${val?'':'selected'}>— לבחור תיקייה —</option>`:`<option value="">— אין תיקיות בפנים —</option>`)+subs.map(x=>`<option ${x===val?'selected':''}>${esc(x)}</option>`).join('')}
 const count=(f,sub)=>f==='הכל'?items.length:items.filter(i=>i.folder===f&&(!sub||i.sub===sub)).length;
 
 function renderChips(){
@@ -243,6 +246,7 @@ $('#eSave').onclick=async()=>{
   if(!open)return;const name=$('#eName').value.trim(),folder=$('#eFolder').value,sub=$('#eSub').value;let adv='';
   if(!name){toast('צריך שם');return}
   if(items.some(i=>i.id!==open.id&&norm(i.name)===norm(name))){toast('כבר יש משהו בשם הזה');return}
+  if(needSub(folder,sub)){toast(needSubMsg(folder));$('#eSub').focus();return}
   if(isAd(folder,sub)){const a=$('#eAdv').value.trim();if(!a){toast('בפרסומים חייבים לבחור מפרסם');$('#eAdv').focus();return}adv=findAdv(a)||a}
   $('#eSave').disabled=true;$('#eSave').textContent='שומר…';
   try{
@@ -314,6 +318,7 @@ $('#save').onclick=async()=>{
   if(!pending&&!text){$('#addErr').textContent='קודם בוחרים קובץ או מדביקים טקסט.';return}
   if(!name){$('#addErr').textContent='איך לקרוא לזה? כתבי שם.';$('#name').focus();return}
   if(items.some(i=>norm(i.name)===norm(name))){$('#addErr').textContent='כבר יש משהו בשם הזה. בחרי שם קצת אחר.';return}
+  if(needSub(folder,sub)){$('#addErr').textContent=needSubMsg(folder);$('#sub').focus();return}
   const row={name,folder,sub,created:Date.now()};
   if(pending)Object.assign(row,{blob:pending,contentType:pending.type||'application/octet-stream',fileName:pending.name});else row.text=text;
   if(sortCur&&sortMode&&sortCur.localId)row.localId=sortCur.localId;
