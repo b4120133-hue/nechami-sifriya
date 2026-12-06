@@ -229,9 +229,15 @@ function nmSecGuess(text){ text=String(text||""); if (/נחמית|nm_|nechamit/i
 var NMSEC_PARENT="1-imKSaZ9KYB99k6KsOuk7AtzOhWoAlWC", nmSecLoaded=false;
 /* the public list of sections opened later (a Google Form → a sheet anyone can read): the community app builds a numbered button + map entry for each */
 var NMSEC_FORM="https://docs.google.com/forms/d/e/1FAIpQLSegMk_c5YlR9GZnfHVQekZ3nusjmAJ54kYCW-N2F8ATBaDSPg/formResponse", NMSEC_FIELD="entry.1941321960", NMSEC_SHEET="1V_YXyOgeQTRYwS1fxlMZPbtiCYh5Wn5mET7hrclTfeI";
+/* keys are numbers in the app's tree: 1.1.N = a section, 1.1.N.M = a section inside it (and so on) */
+function nmSecParent(k){ var p=String(k).split("."); return p.length>3?p.slice(0,-1).join("."):""; }
 function nmSecAdd(k,n,f){ if (!k||!f) return; if (NMSEC.some(function(x){ return x[0]===k||x[2]===f; })) return; NMSEC.push([k,"🆕 "+n,f,/$^/]); }
 function nmSecNum(k){ var m=String(k).match(/^1\.1\.(\d+)$/); return m?+m[1]:0; }
-function nmSecNext(){ var n=14; NMSEC.forEach(function(x){ n=Math.max(n,nmSecNum(x[0])); }); return "1.1."+(n+1); }
+function nmSecKids(k){ return NMSEC.filter(function(x){ return nmSecParent(x[0])===k; }).sort(function(a,b){ return +a[0].split(".").pop()- +b[0].split(".").pop(); }); }
+function nmSecNext(parent){ if (!parent){ var n=14; NMSEC.forEach(function(x){ n=Math.max(n,nmSecNum(x[0])); }); return "1.1."+(n+1); }
+  var m=0; NMSEC.forEach(function(x){ if (nmSecParent(x[0])===parent) m=Math.max(m,+x[0].split(".").pop()); }); return parent+"."+(m+1); }
+/* all sections in tree order (parents first, then what is inside them) */
+function nmSecTree(){ var out=[]; function walk(list,depth){ list.forEach(function(x){ out.push([x,depth]); walk(nmSecKids(x[0]),depth+1); }); } walk(NMSEC.filter(function(x){ return !nmSecParent(x[0]); }),0); return out; }
 function nmSecPublic(){ return new Promise(function(res){ try{ var c=JSON.parse(localStorage.getItem("nmSecX")||"[]"); c.forEach(function(r){ nmSecAdd(r.k,r.n,r.f); }); }catch(e){}
   var cb="nmSecCb"+Date.now(), done=false, s=document.createElement("script");
   window[cb]=function(d){ done=true; var out=[]; try{ (d.table.rows||[]).forEach(function(r){ try{ var j=JSON.parse(r.c[1].v); if (j&&j.t==="sec"){ nmSecAdd(j.k,j.n,j.f); out.push(j); } }catch(e){} }); localStorage.setItem("nmSecX",JSON.stringify(out)); }catch(e){} delete window[cb]; s.remove(); res(); };
@@ -239,18 +245,24 @@ function nmSecPublic(){ return new Promise(function(res){ try{ var c=JSON.parse(
 function nmSecAnnounce(k,n,f){ try{ var b=new URLSearchParams(); b.append(NMSEC_FIELD,JSON.stringify({t:"sec",k:k,n:n,f:f})); fetch(NMSEC_FORM,{method:"POST",mode:"no-cors",body:b}).catch(function(){}); }catch(e){} }
 /* new sections Nechami opened herself = more sub-folders of the public parent folder */
 async function nmSecRefresh(api){ if (nmSecLoaded||!api) return; await nmSecPublic(); try{ var r=await (await api("/files?pageSize=200&fields=files(id,name)&q="+encodeURIComponent("'"+NMSEC_PARENT+"' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false"))).json();
-  (r.files||[]).forEach(function(f){ var m=f.name.match(/^(1\.1\.\d+)\s+(.+)$/); nmSecAdd(m?m[1]:"x:"+f.id,m?m[2]:f.name,f.id); }); nmSecLoaded=true; }catch(e){} }
+  (r.files||[]).forEach(function(f){ var m=f.name.match(/^(1\.1\.\d+)\s+(.+)$/); nmSecAdd(m?m[1]:"x:"+f.id,m?m[2]:f.name,f.id); });
+  for (var lvl=0;lvl<3;lvl++){ var ids=NMSEC.map(function(x){ return x[2]; }); for (var i=0;i<ids.length;i+=25){ var q="("+ids.slice(i,i+25).map(function(id){ return "'"+id+"' in parents"; }).join(" or ")+") and mimeType='application/vnd.google-apps.folder' and trashed=false";
+      var r2=await (await api("/files?pageSize=300&fields=files(id,name)&q="+encodeURIComponent(q))).json(); (r2.files||[]).forEach(function(f){ var m=f.name.match(/^(1\.1(?:\.\d+)+)\s+(.+)$/); if (m) nmSecAdd(m[1],m[2],f.id); }); } }
+  nmSecLoaded=true; }catch(e){} }
 function nmSecSelect(guess,api){ var s=document.createElement("select"); s.setAttribute("aria-label","לאיזה מדור בקהילה");
   var o0=document.createElement("option"); o0.value=""; o0.textContent="— לבחור מדור —"; o0.disabled=true; if (!guess) o0.selected=true; s.appendChild(o0);
-  NMSEC.forEach(function(x){ var o=document.createElement("option"); o.value=x[0]; o.textContent=(/^x:/.test(x[0])?"":x[0]+" ")+x[1]; if (x[0]===guess) o.selected=true; s.appendChild(o); });
+  nmSecTree().forEach(function(t){ var x=t[0], o=document.createElement("option"); o.value=x[0]; o.textContent=(t[1]?"\u00a0\u00a0\u00a0\u00a0".repeat(t[1])+"↳ ":"")+(/^x:/.test(x[0])?"":x[0]+" ")+x[1]; if (x[0]===guess) o.selected=true; s.appendChild(o); });
   if (api){ var on=document.createElement("option"); on.value="__new"; on.textContent="➕ לפתוח מדור חדש…"; s.appendChild(on); var prev=s.value;
     s.addEventListener("change",function(){ if (s.value!=="__new"){ prev=s.value; return; } s.value=prev;
-      var box=document.createElement("span"); box.style.cssText="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center"; var inp=document.createElement("input"); inp.placeholder="שם המדור החדש (למשל: חנוכה)"; inp.style.minWidth="160px";
+      var box=document.createElement("span"); box.style.cssText="display:inline-flex;gap:6px;flex-wrap:wrap;align-items:center;width:100%";
+      var where=document.createElement("select"); where.setAttribute("aria-label","איפה לפתוח"); var w0=document.createElement("option"); w0.value=""; w0.textContent="📂 מדור ראשי חדש (בצפייה בתכנים)"; where.appendChild(w0);
+      nmSecTree().forEach(function(t){ var x=t[0]; if (/^x:/.test(x[0])) return; var o=document.createElement("option"); o.value=x[0]; o.textContent="בתוך: "+"\u00a0\u00a0".repeat(t[1])+x[0]+" "+x[1]; where.appendChild(o); }); if (prev&&!/^x:/.test(prev)) where.value=prev;
+      var inp=document.createElement("input"); inp.placeholder="שם (למשל: מתכונים פרווה)"; inp.style.minWidth="160px"; box.appendChild(where);
       var ok=document.createElement("button"); ok.type="button"; ok.textContent="✓ לפתוח"; ok.className="btn btn-gold btn-small gold"; var no=document.createElement("button"); no.type="button"; no.textContent="ביטול"; no.className="btn btn-ghost btn-small";
       box.append(inp,ok,no); s.after(box); s.hidden=true; inp.focus(); no.onclick=function(){ box.remove(); s.hidden=false; };
-      ok.onclick=async function(){ var nm=inp.value.trim(); if (!nm){ inp.focus(); return; } if (NMSEC.some(function(x){ return x[1].replace(/^\S+\s/,"")===nm; })){ inp.value=""; inp.placeholder="כבר יש מדור כזה – בוחרים אותו מהרשימה"; return; }
-        ok.disabled=true; ok.textContent="פותח…"; try{ await nmSecPublic(); var key=nmSecNext(); var f=await (await api("/files?fields=id,name",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:key+" "+nm,mimeType:"application/vnd.google-apps.folder",parents:[NMSEC_PARENT]})})).json();
-          nmSecAdd(key,nm,f.id); nmSecAnnounce(key,nm,f.id); var o=document.createElement("option"); o.value=key; o.textContent=key+" 🆕 "+nm; s.insertBefore(o,on); s.value=key; prev=key; box.remove(); s.hidden=false; s.dispatchEvent(new Event("input")); }
+      ok.onclick=async function(){ var nm=inp.value.trim(); if (!nm){ inp.focus(); return; } var par=where.value; if (NMSEC.some(function(x){ return nmSecParent(x[0])===par&&x[1].replace(/^\S+\s/,"")===nm; })){ inp.value=""; inp.placeholder="כבר יש כזה כאן – בוחרים אותו מהרשימה"; return; }
+        ok.disabled=true; ok.textContent="פותח…"; try{ await nmSecPublic(); var key=nmSecNext(par); var f=await (await api("/files?fields=id,name",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({name:key+" "+nm,mimeType:"application/vnd.google-apps.folder",parents:[par?nmSecFolder(par):NMSEC_PARENT]})})).json();
+          nmSecAdd(key,nm,f.id); nmSecAnnounce(key,nm,f.id); var o=document.createElement("option"); o.value=key; o.textContent=(par?"↳ ":"")+key+" 🆕 "+nm; var after=null; Array.prototype.forEach.call(s.options,function(op){ if (op.value===par||(par&&op.value.indexOf(par+".")===0)) after=op; }); s.insertBefore(o,after?after.nextSibling:on); s.value=key; prev=key; box.remove(); s.hidden=false; s.dispatchEvent(new Event("input")); }
         catch(e){ ok.disabled=false; ok.textContent="✓ לפתוח"; inp.value=""; inp.placeholder="לא הצליח – מנסים שוב"; } }; }); }
   return s; }
 function nmSecFolder(key){ for (var i=0;i<NMSEC.length;i++) if (NMSEC[i][0]===key) return NMSEC[i][2]; return ""; }
