@@ -15,7 +15,7 @@ const isAd=(folder,sub)=>folder===AD_FOLDER||AD_SUBS.includes(sub);
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const norm=s=>String(s||'').trim().toLowerCase().replace(/\s+/g,' ');
-const toast=t=>{const e=$('#toast');e.textContent=t;e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)};
+const toast=t=>{const e=$('#toast');e.textContent=t;e.style.pointerEvents='';e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>e.classList.remove('show'),2600)};
 const kindOf=ct=>!ct?'text':ct.startsWith('image/')?'image':ct.startsWith('video/')?'video':ct==='application/pdf'?'pdf':ct==='text/plain'?'text':'file';
 const icon={image:'תמונה',video:'סרטון',pdf:'PDF',file:'קובץ',text:'טקסט'};
 const mb=n=>(n/1048576).toFixed(1)+'MB';
@@ -103,6 +103,21 @@ async function loadDrive(){
   });
   loaded=true;$('#status').textContent='';render();
 }
+/* ---------- undo: the last move / save / publish can be reversed (shared history with the studio & admin: same "nmUndo" list) ---------- */
+const UNDO_REMOVED='1CKHmyoxxuIrrBU9o185s9WTbgCkS6Or8';
+const undoL=()=>{try{return JSON.parse(localStorage.getItem('nmUndo')||'[]')}catch{return[]}};
+const undoSave=l=>{try{localStorage.setItem('nmUndo',JSON.stringify(l.slice(0,20)))}catch{}};
+const mvApi=(id,add,rem)=>api(`/files/${id}?supportsAllDrives=true&addParents=${add}&removeParents=${rem}&fields=id`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:'{}'});
+async function undoRun(op){
+  if(op.k==='mv')await mvApi(op.id,op.from,op.to);
+  else if(op.k==='pub'){await mvApi(op.id,UNDO_REMOVED,op.f);nmItemAnnounce('del',op.s,op.id,op.n,'')}
+  else if(op.k==='up')await api(`/files/${op.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});
+  else if(op.k==='ren')await api(`/files/${op.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:op.name,description:'name:'+op.dn})});}
+function undoPush(label,ops,after){const rec={at:Date.now(),label,ops};const l=undoL();l.unshift(rec);undoSave(l);
+  const e=$('#toast');e.innerHTML='';const sp=document.createElement('span');sp.textContent='✓ '+label+' ';const b=document.createElement('button');b.type='button';b.textContent='↩️ לבטל';
+  b.style.cssText='margin-inline-start:10px;font:inherit;font-weight:800;border:0;border-radius:999px;padding:7px 14px;background:var(--gold);color:var(--p8);cursor:pointer';
+  b.onclick=async()=>{b.disabled=true;b.textContent='מבטל…';try{for(let i=ops.length-1;i>=0;i--)await undoRun(ops[i]);undoSave(undoL().filter(r=>r.at!==rec.at));toast('↩️ בוטל – חזר למקום הקודם');if(after)await after()}catch(x){toast('לא הצלחתי לבטל')}};
+  e.append(sp,b);e.style.pointerEvents='auto';e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>{e.classList.remove('show');e.style.pointerEvents=''},15000)}
 async function folderId(main,sub,adv,create=true){
   let parent=ROOT;
   for(const name of [main,sub,adv].filter(Boolean)){
@@ -287,9 +302,9 @@ function pubBtn(i){const w=document.createElement('div');w.style.cssText='displa
     ok.onclick=async()=>{if(!sel.value){toast('בוחרים מדור');sel.focus();return}ok.disabled=true;ok.textContent='מפרסם…';const fo=nmSecFolder(sel.value);
       try{const nm=i.fileName||i.name;const qq=`'${fo}' in parents and name='${nm.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`;
         const ex=await(await api(`/files?q=${encodeURIComponent(qq)}&fields=files(id)&supportsAllDrives=true`)).json();
-        if(!(ex.files&&ex.files.length)){const cj=await(await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[fo]})})).json();if(cj&&cj.id)nmItemAnnounce('add',sel.value,cj.id,i.name,i.contentType)}
+        if(!(ex.files&&ex.files.length)){const cj=await(await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[fo]})})).json();if(cj&&cj.id){nmItemAnnounce('add',sel.value,cj.id,i.name,i.contentType);var pubOp={k:'pub',id:cj.id,f:fo,s:sel.value,n:nm}}}
         PUB[i.id]=sel.value;try{localStorage.setItem('commPub',JSON.stringify(PUB))}catch{}
-        w.innerHTML='<span class="note">✓ פורסם בקהילה ב'+nmSecName(sel.value)+'</span>';toast('פורסם ✓')}
+        w.innerHTML='<span class="note">✓ פורסם בקהילה ב'+nmSecName(sel.value)+'</span>';if(pubOp)undoPush('„'+i.name+'” פורסם ב'+nmSecName(sel.value),[pubOp],async()=>{delete PUB[i.id];try{localStorage.setItem('commPub',JSON.stringify(PUB))}catch{}});else toast('פורסם ✓')}
       catch(e){ok.disabled=false;ok.textContent='✓ לפרסם במדור הזה';toast('לא הצליח לפרסם. מנסים שוב.')}}};
   return w}
 async function openItem(id){
@@ -338,8 +353,9 @@ $('#eSave').onclick=async()=>{
     const parent=await folderId(folder,sub,adv);
     const body={name:name+extOf(open.fileName),description:'name:'+name};
     await api(`/files/${open.id}?supportsAllDrives=true${parent!==open.parent?`&addParents=${parent}&removeParents=${open.parent}`:''}`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-    toast('נשמר ✓');show('#viewSheet',false);await loadDrive();
-  }catch(e){onErr(e)}finally{$('#eSave').disabled=false;$('#eSave').textContent='לשמור שינוי'}
+    const ops=[];if(body.name!==open.fileName)ops.push({k:'ren',id:open.id,name:open.fileName,dn:open.name});if(parent!==open.parent)ops.push({k:'mv',id:open.id,from:open.parent,to:parent});
+    if(ops.length)undoPush('„'+name+'”'+(parent!==open.parent?' הועבר ל„'+[folder,sub].filter(Boolean).join(' › ')+'”':' עודכן'),ops,loadDrive);else toast('נשמר ✓');show('#viewSheet',false);await loadDrive();
+  }catch(e){onErr(e)}finally{$('#eSave').disabled=false;$('#eSave').textContent='✓ להעביר / לשמור'}
 };
 $('#del').onclick=async()=>{
   const b=$('#del');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב (זה עובר לסל האשפה בדרייב)';return}
@@ -391,7 +407,7 @@ async function commit(row){
     if(row.adv&&!findAdv(row.adv)){advs.push(row.adv);advs.sort((a,b)=>a.localeCompare(b,'he'))}
     refreshTree();
     if(row.localId){try{await delKey('items',row.localId)}catch{}localItems=localItems.filter(x=>x.id!==row.localId)}
-    toast('נשמר בדרייב בשם „'+row.name+'”'+(row.adv?' אצל '+row.adv:'')+' ✓');
+    undoPush('נשמר „'+row.name+'” ב„'+[row.folder,row.sub].filter(Boolean).join(' › ')+'”',[{k:'up',id:f.id}],async()=>{items=items.filter(x=>x.id!==f.id);render()});
     if(sortMode&&sortCur){try{await delKey('inbox',sortCur.id)}catch{}inbox=inbox.filter(z=>z!==sortCur);render();
       if(inbox.length){openSort(inbox[0]);return}sortMode=false;toast('הכול מסודר ✓')}
     show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';document.querySelector('nav [data-v=vLib]').click();render();
