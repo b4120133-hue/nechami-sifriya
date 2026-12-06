@@ -256,6 +256,17 @@ function nmSecSelect(guess,api){ var s=document.createElement("select"); s.setAt
 function nmSecFolder(key){ for (var i=0;i<NMSEC.length;i++) if (NMSEC[i][0]===key) return NMSEC[i][2]; return ""; }
 function nmSecName(key){ for (var i=0;i<NMSEC.length;i++) if (NMSEC[i][0]===key) return NMSEC[i][1]; return key; }
 
+/* every published item is also written to the public list, so the community app can show a real gallery (picture + title) */
+function nmItemAnnounce(op,sec,id,name,mime){ try{ var b=new URLSearchParams(); b.append(NMSEC_FIELD,JSON.stringify({t:"item",op:op,s:sec,id:id,n:String(name||"").replace(/\.[^.]+$/,""),m:mime||""})); fetch(NMSEC_FORM,{method:"POST",mode:"no-cors",body:b}).catch(function(){}); }catch(e){} }
+var NMITEMS=null; /* {sectionKey:[{id,n,m}]} from the public list */
+function nmItemsLoad(){ return new Promise(function(res){ var cb="nmItCb"+Date.now(), done=false, s=document.createElement("script");
+  window[cb]=function(d){ done=true; var by={}, where={}; try{ (d.table.rows||[]).forEach(function(r){ try{ var j=JSON.parse(r.c[1].v); if (!j||j.t!=="item") return;
+      if (j.op==="add"){ where[j.id]=j.s; (by[j.s]=by[j.s]||[]).unshift({id:j.id,n:j.n,m:j.m}); }
+      else if (j.op==="del"||j.op==="move"){ var old=where[j.id]; if (old&&by[old]) by[old]=by[old].filter(function(x){ return x.id!==j.id; }); delete where[j.id];
+        if (j.op==="move"){ where[j.id]=j.s; (by[j.s]=by[j.s]||[]).unshift({id:j.id,n:j.n,m:j.m}); } } }catch(e){} }); }catch(e){}
+    NMITEMS=by; delete window[cb]; s.remove(); res(by); };
+  s.src="https://docs.google.com/spreadsheets/d/"+NMSEC_SHEET+"/gviz/tq?tqx=out:json;responseHandler:"+cb+"&headers=1&t="+Date.now(); s.onerror=function(){ res(null); }; document.head.appendChild(s); setTimeout(function(){ if (!done) res(null); },7000); }); }
+
 let PUB={};try{PUB=JSON.parse(localStorage.getItem('commPub')||'{}')}catch{}
 function pubBtn(i){const w=document.createElement('div');w.style.cssText='display:flex;gap:8px;flex-wrap:wrap;align-items:center';
   if(PUB[i.id]){w.innerHTML='<span class="note">✓ פורסם בקהילה'+(typeof PUB[i.id]==='string'?' ב'+nmSecName(PUB[i.id]):'')+'</span>';return w}
@@ -264,7 +275,7 @@ function pubBtn(i){const w=document.createElement('div');w.style.cssText='displa
     ok.onclick=async()=>{if(!sel.value){toast('בוחרים מדור');sel.focus();return}ok.disabled=true;ok.textContent='מפרסם…';const fo=nmSecFolder(sel.value);
       try{const nm=i.fileName||i.name;const qq=`'${fo}' in parents and name='${nm.replace(/\\/g,'\\\\').replace(/'/g,"\\'")}' and trashed=false`;
         const ex=await(await api(`/files?q=${encodeURIComponent(qq)}&fields=files(id)&supportsAllDrives=true`)).json();
-        if(!(ex.files&&ex.files.length))await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[fo]})});
+        if(!(ex.files&&ex.files.length)){const cj=await(await api(`/files/${i.id}/copy?supportsAllDrives=true&fields=id`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:nm,parents:[fo]})})).json();if(cj&&cj.id)nmItemAnnounce('add',sel.value,cj.id,i.name,i.contentType)}
         PUB[i.id]=sel.value;try{localStorage.setItem('commPub',JSON.stringify(PUB))}catch{}
         w.innerHTML='<span class="note">✓ פורסם בקהילה ב'+nmSecName(sel.value)+'</span>';toast('פורסם ✓')}
       catch(e){ok.disabled=false;ok.textContent='✓ לפרסם במדור הזה';toast('לא הצליח לפרסם. מנסים שוב.')}}};
