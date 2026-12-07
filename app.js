@@ -353,6 +353,7 @@ async function openItem(id){
   }catch(e){p.textContent='לא הצלחתי לטעון כאן. אפשר לפתוח ב-Google Drive.'}
   acts.appendChild(web);
   if(/^(video|image)\//.test(i.contentType||''))acts.appendChild(pubBtn(i));
+  if(/^(video|image)\//.test(i.contentType||'')){const sa=document.createElement('a');sa.className='btn sec';sa.style.textDecoration='none';sa.textContent='📱 לסטטוס';sa.href='https://b4120133-hue.github.io/nechami-studio/#st='+encodeURIComponent(i.id)+'|'+encodeURIComponent(i.name);acts.appendChild(sa)}
 }
 async function shareOrSave(blob,i){
   const f=new File([blob],i.fileName||i.name,{type:i.contentType});
