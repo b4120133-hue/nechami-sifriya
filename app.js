@@ -118,6 +118,10 @@ function undoPush(label,ops,after){const rec={at:Date.now(),label,ops};const l=u
   b.style.cssText='margin-inline-start:10px;font:inherit;font-weight:800;border:0;border-radius:999px;padding:7px 14px;background:var(--gold);color:var(--p8);cursor:pointer';
   b.onclick=async()=>{b.disabled=true;b.textContent='מבטל…';try{for(let i=ops.length-1;i>=0;i--)await undoRun(ops[i]);undoSave(undoL().filter(r=>r.at!==rec.at));toast('↩️ בוטל – חזר למקום הקודם');if(after)await after()}catch(x){toast('לא הצלחתי לבטל')}};
   e.append(sp,b);e.style.pointerEvents='auto';e.classList.add('show');clearTimeout(toast.t);toast.t=setTimeout(()=>{e.classList.remove('show');e.style.pointerEvents=''},15000)}
+/* after saving a video: "also to the status?" – opens the studio's status queue with this file */
+function stAskLib(id,name){let d=document.getElementById('stAsk');if(!d){d=document.createElement('div');d.id='stAsk';d.setAttribute('role','dialog');d.style.cssText='position:fixed;inset:0;z-index:9999;background:rgba(20,8,35,.7);display:flex;align-items:center;justify-content:center;padding:18px';document.body.appendChild(d)}
+  d.hidden=false;d.innerHTML='<div style="background:#2e1350;color:#f4efe6;border:1.5px solid #c9a24a;border-radius:20px;padding:20px 16px;max-width:420px;width:100%;display:grid;gap:10px;text-align:center"><b style="font-size:21px;color:#f3d58a">📱 להעלות את זה גם לסטטוס?</b><span>'+esc(name)+'</span><a class="btn gold" style="text-decoration:none" href="https://b4120133-hue.github.io/nechami-studio/#st='+encodeURIComponent(id)+'|'+encodeURIComponent(name)+'">כן – לבחור יום ושעה</a><button class="btn sec" type="button">לא, תודה</button></div>';
+  d.querySelector('button').onclick=()=>d.hidden=true;d.querySelector('a').onclick=()=>setTimeout(()=>d.hidden=true,300)}
 async function folderId(main,sub,adv,create=true){
   let parent=ROOT;
   for(const name of [main,sub,adv].filter(Boolean)){
@@ -426,6 +430,7 @@ async function commit(row){
     refreshTree();
     if(row.localId){try{await delKey('items',row.localId)}catch{}localItems=localItems.filter(x=>x.id!==row.localId)}
     undoPush('נשמר „'+row.name+'” ב„'+[row.folder,row.sub].filter(Boolean).join(' › ')+'”',[{k:'up',id:f.id}],async()=>{items=items.filter(x=>x.id!==f.id);render()});
+    if(/^(video|image)\//.test(row.contentType||'')) setTimeout(()=>stAskLib(f.id,row.name),400);
     if(sortMode&&sortCur){try{await delKey('inbox',sortCur.id)}catch{}inbox=inbox.filter(z=>z!==sortCur);render();
       if(inbox.length){openSort(inbox[0]);return}sortMode=false;toast('הכול מסודר ✓')}
     show('#addSheet',false);cur='הכל';curSub='';curAdv='';$('#q').value='';document.querySelector('nav [data-v=vLib]').click();render();
