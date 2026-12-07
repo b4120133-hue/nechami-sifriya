@@ -76,7 +76,7 @@ async function loadDrive(){
     for(let i=0;i<frontier.length;i+=40){
       const chunk=frontier.slice(i,i+40);
       const fs=await list(`mimeType='${FOLDER}' and trashed=false and (${chunk.map(id=>qs(id)+' in parents').join(' or ')})`,'id,name,parents');
-      fs.forEach(f=>{const p=f.parents.find(x=>chunk.includes(x));if(!fmap.has(f.id)){fmap.set(f.id,{name:f.name,parent:p});next.push(f.id);all.push(f)}});
+      fs.forEach(f=>{if(/^(🗑️ נמחק|📱 להעלאה לסטטוס|📨 בקשות ל-Claude)$/.test(f.name))return;const p=f.parents.find(x=>chunk.includes(x));if(!fmap.has(f.id)){fmap.set(f.id,{name:f.name,parent:p});next.push(f.id);all.push(f)}});
     }
     frontier=next;
   }
@@ -111,6 +111,7 @@ const mvApi=(id,add,rem)=>api(`/files/${id}?supportsAllDrives=true&addParents=${
 async function undoRun(op){
   if(op.k==='mv')await mvApi(op.id,op.from,op.to);
   else if(op.k==='pub'){await mvApi(op.id,UNDO_REMOVED,op.f);nmItemAnnounce('del',op.s,op.id,op.n,'')}
+  else if(op.k==='untrash')await api(`/files/${op.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:false})});
   else if(op.k==='up')await api(`/files/${op.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});
   else if(op.k==='ren')await api(`/files/${op.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:op.name,description:'name:'+op.dn})});}
 function undoPush(label,ops,after){const rec={at:Date.now(),label,ops};const l=undoL();l.unshift(rec);undoSave(l);
@@ -382,7 +383,12 @@ $('#eSave').onclick=async()=>{
 };
 $('#del').onclick=async()=>{
   const b=$('#del');if(!b.dataset.sure){b.dataset.sure='1';b.textContent='בטוחה? ללחוץ שוב (זה עובר לסל האשפה בדרייב)';return}
-  try{await api(`/files/${open.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});items=items.filter(x=>x!==open);toast('נמחק (אפשר לשחזר מסל האשפה בדרייב)');show('#viewSheet',false);render()}catch(e){onErr(e)}
+  const it=open;
+  try{let ops;
+    try{await api(`/files/${it.id}?supportsAllDrives=true`,{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({trashed:true})});ops=[{k:'untrash',id:it.id}]}
+    catch(e1){ /* only the owner may trash a file – a file the other one uploaded moves to "🗑️ נמחק" instead */
+      const d=await folderId('🗑️ נמחק');await mvApi(it.id,d,it.parent);ops=[{k:'mv',id:it.id,from:it.parent,to:d}]}
+    items=items.filter(x=>x!==it);show('#viewSheet',false);render();undoPush('„'+it.name+'” נמחק',ops,loadDrive)}catch(e){onErr(e)}
 };
 
 /* ---------- add / sort ---------- */
