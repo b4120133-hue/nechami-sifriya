@@ -51,6 +51,14 @@ background:radial-gradient(ellipse at 50% 0%,rgba(255,255,255,.18),transparent 6
 .chips.sub{padding-top:8px}.chips.sub:empty{display:none}.chips.sub .chip{font-size:14px;min-height:38px;padding:7px 14px;background:#fbf5e8}.chips.sub .chip.on{background:linear-gradient(180deg,var(--p5),var(--p7));color:var(--gold-l)}
 .fgroup{border:1px solid var(--goldline);border-radius:14px;padding:10px 12px;margin-top:10px;background:#fff}.fgroup>button{width:100%;text-align:start;background:none;border:0;font:900 18px var(--fh);color:var(--p6);padding:6px 0;cursor:pointer;min-height:40px}.fsubs{display:flex;flex-wrap:wrap;gap:6px}
 .chip.on{background:linear-gradient(180deg,var(--p5),var(--p7));color:var(--gold-l);border-color:var(--gold)}
+.bcrumb{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:0 0 10px;font-weight:700}
+.bcrumb button{font:inherit;border:0;background:none;color:var(--p7,#4a1d7a);text-decoration:underline;cursor:pointer;padding:4px}
+.grid.small{grid-template-columns:repeat(auto-fill,minmax(96px,1fr));gap:8px}
+@media(max-width:600px){.grid.small{grid-template-columns:repeat(3,minmax(0,1fr))}}
+.grid.small .meta b{font-size:13px;line-height:1.25;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.grid.small .meta small{display:none}
+.ftile{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;min-height:96px;border-radius:14px;border:1px solid var(--goldline);background:linear-gradient(#fff8e6,#f6e6bd);font:inherit;font-weight:800;cursor:pointer;padding:8px;text-align:center}
+.ftile span{font-size:30px}.ftile small{font-weight:600;opacity:.75}
 .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px}
 @media(max-width:600px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .item{display:flex;flex-direction:column;text-align:start;padding:0;overflow:hidden;border-radius:16px;background:#fff;border:1px solid var(--goldline);cursor:pointer;font:inherit;color:inherit;box-shadow:0 3px 10px rgba(58,23,100,.06)}
@@ -107,6 +115,7 @@ details summary{cursor:pointer;color:var(--p6);font-weight:700;padding:12px 0}
       </div>
       <h2>מה להביא?</h2>
       <input id="q" class="search" type="search" placeholder="כתבי שם… למשל: עוגת שמרים" autocomplete="off" enterkeyhint="search" aria-label="חיפוש לפי שם">
+      <button class="btn sec" id="browseBtn" type="button">🗂️ לדפדף בתיקיות ולראות הכל בקטן</button>
       <button class="btn gold" id="inboxBar" hidden></button>
       <button class="btn sec" id="migrateBar" hidden></button>
       <div class="chips" id="chips"></div>

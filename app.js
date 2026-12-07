@@ -197,13 +197,31 @@ function thumb(i){
   if(i.thumb)return `<div class="thumb"><img loading="lazy" alt="" referrerpolicy="no-referrer" src="${esc(i.thumb)}" onerror="this.replaceWith(document.createTextNode('${icon[k]}'))"></div>`;
   return `<div class="thumb">${icon[k]}</div>`;
 }
+/* ---------- browse: folder by folder, everything small – for when she doesn't remember the name ---------- */
+let BR=null;
+const inFolder=(i,fid)=>{let p=i.parent;while(p){if(p===fid)return true;const f=fmap.get(p);p=f?f.parent:null}return false};
+function renderBrowse(){const g=$('#grid');g.className='grid small';
+  const crumbs=[];let p=BR;while(p&&p!==ROOT){const f=fmap.get(p);if(!f)break;crumbs.unshift([p,f.name]);p=f.parent}
+  const kids=[...fmap].filter(([id,f])=>f.parent===BR).map(([id,f])=>({id,name:f.name,n:items.filter(i=>inFolder(i,id)).length})).filter(k=>k.n).sort((a,b)=>(ORDER.indexOf(a.name)+1||99)-(ORDER.indexOf(b.name)+1||99)||a.name.localeCompare(b.name,'he'));
+  const here=items.filter(i=>i.parent===BR).sort((a,b)=>(b.created||0)-(a.created||0));
+  g.innerHTML=`<div class="bcrumb" style="grid-column:1/-1"><button data-f="${ROOT}">🏠 הספרייה</button>${crumbs.map(([id,n])=>` › <button data-f="${esc(id)}">${esc(n)}</button>`).join('')} <button data-x="1" style="margin-inline-start:auto">✕ לסגור את הדפדוף</button></div>`+
+    kids.map(k=>`<button class="ftile" data-f="${esc(k.id)}"><span>📁</span>${esc(k.name)}<small>${k.n}</small></button>`).join('')+
+    here.map(i=>`<button class="item" data-id="${esc(i.id)}">${thumb(i)}<span class="meta"><b>${esc(i.name)}</b><small></small></span></button>`).join('')+
+    (!kids.length&&!here.length?'<div class="empty" style="grid-column:1/-1">התיקייה ריקה</div>':'');
+  g.querySelectorAll('[data-f]').forEach(b=>b.onclick=()=>{BR=b.dataset.f;renderBrowse();g.scrollIntoView({block:'start'})});
+  g.querySelector('[data-x]').onclick=()=>{BR=null;render()};
+  g.querySelectorAll('.item').forEach(b=>b.onclick=()=>openItem(b.dataset.id));}
+$('#browseBtn').onclick=()=>{if(!loaded){toast('הספרייה עוד נטענת…');return}$('#q').value='';BR=ROOT;renderBrowse();$('#grid').scrollIntoView({block:'start',behavior:'smooth'})};
 function render(){
+  if(BR&&loaded&&!$('#q').value.trim()){renderChips();renderBrowse();return}
+  BR=null;$('#grid').className='grid';
   renderChips();
   const ib=$('#inboxBar');ib.hidden=!inbox.length;ib.textContent='יש '+inbox.length+' קבצים שמחכים למיון – להתחיל לסדר';
   const mg=$('#migrateBar');mg.hidden=!localItems.length||!loaded;mg.textContent='יש '+localItems.length+' פריטים ששמורים רק בטלפון – להעביר לדרייב';
   const qq=norm($('#q').value);
   let list=qq?items.slice():items.filter(i=>cur==='הכל'||(i.folder===cur&&(!curSub||i.sub===curSub)&&(!curAdv||(curAdv==='__none'?!i.adv:i.adv===curAdv))));
-  if(qq)list=list.filter(i=>norm(i.name).includes(qq)||norm(i.adv).includes(qq)).sort((a,b)=>(norm(b.name)===qq)-(norm(a.name)===qq)||(norm(b.name).startsWith(qq))-(norm(a.name).startsWith(qq)));
+  if(qq){const ws=qq.split(/\s+/).filter(Boolean);list=list.filter(i=>{const hay=norm(i.name+' '+where(i)+' '+(i.fileName||''));return ws.every(w=>hay.includes(w))})}
+  if(qq)list=list.sort((a,b)=>(norm(b.name)===qq)-(norm(a.name)===qq)||(norm(b.name).startsWith(qq))-(norm(a.name).startsWith(qq)));
   else list.sort((a,b)=>(b.created||0)-(a.created||0));
   if(!loaded){$('#grid').innerHTML='';return}
   if(!list.length){$('#grid').innerHTML=`<div class="empty">${qq?(items.length?'לא מצאתי משהו בשם הזה. יש בספרייה '+items.length+' פריטים, נסי מילה אחרת':'הספרייה עדיין ריקה'):'עוד אין כאן כלום. לוחצים על „העלאה” למטה'}</div>`;return}
